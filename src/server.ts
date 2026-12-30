@@ -323,11 +323,20 @@ app.post("/api/invites/accept",asyncRoute(async(req,res)=>{
     const organization=await tx.organization.findUniqueOrThrow({where:{id:invite.organizationId},select:{id:true,name:true,baseCurrency:true}});
     return {user,organization,role:membership.role};
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
-  await new Promise<void>((resolve,reject)=>req.session.regenerate(err=>err?reject(err):resolve()));
-  req.session.userId=result.user.id;
-  req.session.organizationId=result.organization.id;
-  await new Promise<void>((resolve,reject)=>req.session.save(err=>err?reject(err):resolve()));
-  res.status(201).json({user:{id:result.user.id,name:result.user.name,email:result.user.email},workspace:result.organization,role:result.role});
+  const currentSessionUserId=req.session.userId;
+  const mayAuthenticate=!currentSessionUserId||currentSessionUserId===result.user.id;
+  if(mayAuthenticate){
+    await new Promise<void>((resolve,reject)=>req.session.regenerate(err=>err?reject(err):resolve()));
+    req.session.userId=result.user.id;
+    req.session.organizationId=result.organization.id;
+    await new Promise<void>((resolve,reject)=>req.session.save(err=>err?reject(err):resolve()));
+  }
+  res.status(201).json({
+    accepted:true,
+    authenticated:mayAuthenticate,
+    user:{id:result.user.id,name:result.user.name,email:result.user.email},
+    workspace:result.organization,role:result.role
+  });
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
   const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: { include: { transaction: { select: { id: true, externalRef: true, description: true } } } }, lineItems: true }, orderBy: { createdAt: "desc" } });
