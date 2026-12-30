@@ -495,6 +495,7 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
     const rawLineItems=get("lineitems","items","lines");
     const paidRaw=get("paid","amountpaid","payments");
     const paidAmount=paidRaw?Number(paidRaw.replace(/[$,]/g,"")):0;
+    const sourceStatus=(get("status")||"").toUpperCase();
     const currency=(get("currency")||workspace.baseCurrency||"USD").toUpperCase();
     const issueDate=issueRaw?new Date(issueRaw):new Date();
     const dueDate=dueRaw?new Date(dueRaw):null;
@@ -518,7 +519,9 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
        !Number.isFinite(total)||total<=0||total>999999999999||
        Math.abs(total*100-Math.round(total*100))>0.0000001||
        !Number.isFinite(paidAmount)||paidAmount<0||
-       (paidRaw!==""&&paidAmount>0.005)||
+       (paidAmount>0.005)||
+       !["","DRAFT","SENT","OVERDUE","VOID","PARTIAL","PAID"].includes(sourceStatus)||
+       ((sourceStatus==="PARTIAL"||sourceStatus==="PAID")&&paidAmount<=0.005)||
        !Number.isFinite(issueDate.getTime())||(dueDate&&!Number.isFinite(dueDate.getTime()))||
        !/^[A-Z]{3}$/.test(currency)||notes.length>4000||
        !Number.isFinite(calculatedTotal)||calculatedTotal<=0||
@@ -530,7 +533,7 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
        (email!==""&&!z.string().email().safeParse(email).success)||
        lineError){
       const reason=lineError||
-        (paidRaw!==""&&paidAmount>0.005?"CSV contains paid amounts but no payment allocation history; use the JSON workspace backup instead":
+        ((paidAmount>0.005||sourceStatus==="PARTIAL"||sourceStatus==="PAID")?"CSV contains paid amounts/status but no payment allocation history; use the JSON workspace backup instead":
         (Math.abs(calculatedTotal-total)>0.005?"Invoice line items do not equal the invoice total":
         "Missing or invalid invoice number, customer, date, currency, amount, quantity, price or email"));
       rejected.push({row:index+2,reason});
@@ -542,7 +545,7 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
         if(!customer)customer=await tx.customer.create({data:{organizationId:org(req),name:customerName,email:email||null,phone:phone||null}});
         return tx.invoice.create({data:{
           organizationId:org(req),customerId:customer.id,number,issueDate,dueDate,
-          currency,total:new Prisma.Decimal(total),notes:notes||null,status:get("status")==="DRAFT"?"DRAFT":"SENT",
+          currency,total:new Prisma.Decimal(total),notes:notes||null,status:sourceStatus==="DRAFT"?"DRAFT":sourceStatus==="VOID"?"VOID":"SENT",
           lineItems:{create:importedItems.map(item=>({
             description:item.description,quantity:new Prisma.Decimal(item.quantity),
             unitPrice:new Prisma.Decimal(item.unitPrice),lineTotal:new Prisma.Decimal(item.lineTotal)
