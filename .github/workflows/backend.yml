@@ -43,4 +43,34 @@ jobs:
       - run: npm run build
       - run: node dist/migrate.js
       - run: node dist/migrate.js
+      - name: Build and smoke-test the pruned production Docker image
+        run: |
+          set -euo pipefail
+          docker build -t ledgerlens-ci .
+          docker run -d --name ledgerlens-ci-db -e POSTGRES_DB=ledgerlens_docker_test -e POSTGRES_USER=ledgerlens -e POSTGRES_PASSWORD=ci-docker-password -p 5433:5432 postgres:17-alpine
+          cleanup() { docker rm -f ledgerlens-ci-app ledgerlens-ci-db >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          for i in $(seq 1 45); do
+            if docker exec ledgerlens-ci-db pg_isready -U ledgerlens -d ledgerlens_docker_test >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec ledgerlens-ci-db pg_isready -U ledgerlens -d ledgerlens_docker_test
+          docker run -d --name ledgerlens-ci-app --add-host=host.docker.internal:host-gateway -p 3300:3000 \
+            -e DATABASE_URL=postgresql://ledgerlens:ci-docker-password@host.docker.internal:5433/ledgerlens_docker_test \
+            -e SESSION_SECRET=ci-production-session-secret-value-1234567890 \
+            -e APP_ORIGIN=http://127.0.0.1:3300 -e COOKIE_SECURE=true ledgerlens-ci
+          ready=false
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:3300/healthz >/tmp/ledgerlens-health.json; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          grep -q '"database":"ok"' /tmp/ledgerlens-health.json
+          curl -fsS http://127.0.0.1:3300/ >/tmp/ledgerlens-home.html
+          grep -q 'src="/app.js" defer' /tmp/ledgerlens-home.html
+          curl -fsS http://127.0.0.1:3300/app.js | grep -q 'initWebGL'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/api/invoices)" = "401"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://attacker.invalid' -H 'Content-Type: application/json' -d '{"name":"blocked"}' http://127.0.0.1:3300/api/customers)" = "403"
+          echo "Pruned production image started, migrated a clean PostgreSQL database, served UI/WebGL assets and enforced API access checks."
+          docker logs ledgerlens-ci-app
       - run: npm test
