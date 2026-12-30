@@ -148,6 +148,22 @@ app.post("/api/auth/logout", auth, asyncRoute(async (req, res) => {
   res.clearCookie("ledgerlens.sid", { httpOnly: true, secure: process.env.COOKIE_SECURE === "true", sameSite: "lax" });
   res.status(204).end();
 }));
+app.post("/api/auth/change-password",auth,asyncRoute(async(req,res)=>{
+  const input=z.object({currentPassword:z.string().min(1).max(128),newPassword:z.string().min(12).max(128)}).parse(req.body);
+  if(input.currentPassword===input.newPassword){res.status(400).json({error:"Choose a new password different from the current password"});return;}
+  const user=await prisma.user.findUnique({where:{id:actor(req)}});
+  if(!user||!await bcrypt.compare(input.currentPassword,user.passwordHash)){res.status(401).json({error:"Current password is incorrect"});return;}
+  const passwordHash=await bcrypt.hash(input.newPassword,12);
+  await prisma.$transaction(async tx=>{
+    await tx.user.update({where:{id:user.id},data:{passwordHash}});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:user.id,action:"UPDATE",entityType:"User",entityId:user.id,metadata:{event:"PASSWORD_CHANGED_AND_SESSIONS_REVOKED"},ipAddress:req.ip}});
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  await pool.query('DELETE FROM "app_sessions" WHERE sess->>\'userId\'=$1',[user.id]);
+  await new Promise<void>((resolve,reject)=>req.session.regenerate(err=>err?reject(err):resolve()));
+  req.session.userId=user.id;req.session.organizationId=org(req);
+  await new Promise<void>((resolve,reject)=>req.session.save(err=>err?reject(err):resolve()));
+  res.json({success:true,sessionsRevoked:true});
+}));
 app.get("/api/me", auth, asyncRoute(async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: actor(req) }, select: { id: true, name: true, email: true } });
   const workspace = await prisma.organization.findUnique({ where: { id: org(req) }, select: { id: true, name: true, baseCurrency: true } });
