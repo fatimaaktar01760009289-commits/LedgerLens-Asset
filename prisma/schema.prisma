@@ -152,6 +152,9 @@ model Payment {
   amount         Decimal @db.Decimal(18,2)
   paidAt         DateTime
   note           String?
+  reversedAt     DateTime?
+  reversedById   String?
+  reversalReason String?
   createdAt      DateTime @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   invoice        Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
