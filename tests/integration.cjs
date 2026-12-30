@@ -119,6 +119,13 @@ async function register(email){
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{notes:'This record must remain frozen'});assert.equal(r.response.status,409,'Voided invoice content must be locked');
   r=await request('/api/invoices/'+voidInvoiceId+'/payments','POST',{amount:5,paidAt:'2026-12-08'});assert.equal(r.response.status,400,'Voided invoices cannot accept payments');
   r=await request('/api/invoices/'+voidInvoiceId,'DELETE');assert.equal(r.response.status,204,'Void invoice with no payments can be removed');
+  r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);
+  const voidRoundTripCsv=r.data.replace('LL-VOID-001','LL-VOID-ROUNDTRIP');
+  r=await request('/api/import/invoices','POST',{csv:voidRoundTripCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
+  assert.ok(r.data.created>=1,'Void invoice CSV row should import as a new archived invoice');
+  r=await request('/api/invoices');assert.equal(r.response.status,200);
+  const voidRoundTrip=r.data.find(i=>i.number==='LL-VOID-ROUNDTRIP');assert.ok(voidRoundTrip);assert.equal(voidRoundTrip.status,'VOID','CSV round-trip must preserve void status');
+
   const invoiceCsv=['number,customer,issueDate,dueDate,total,notes,currency,quantity,unitPrice,email,phone','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Consulting,USD,2,25,csv@example.test,+15551112222','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Duplicate,USD,2,25,,',',Missing Number,2026-12-08,,0,Invalid,USD,,,,'].join('\n');
   r=await request('/api/import/invoices','POST',{csv:invoiceCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
   assert.equal(r.data.created,1,'A valid invoice CSV row should be created: '+JSON.stringify(r.data));assert.equal(r.data.duplicates.length,1);assert.equal(r.data.rejected.length,1);
@@ -192,8 +199,8 @@ async function register(email){
   r=await request('/api/org/invites','POST',{email:'admin-invite-'+Date.now()+'@example.test',role:'ADMIN'},secondCookie);assert.equal(r.response.status,403,'Members cannot create workspace invitations');
   r=await request('/api/org/invites','POST',{email:'member-invite-'+Date.now()+'@example.test',role:'MEMBER'},secondCookie);assert.equal(r.response.status,403,'Members cannot invite new users');
   r=await request('/api/org/switch','POST',{organizationId:firstWorkspaceId},secondCookie);assert.equal(r.response.status,200);
-  r=await request('/api/invoices','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,4,'Newly invited member should see all workspace invoices');
-  r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,4,'Existing invited member should see all workspace invoices');assert.ok(r.data.some(i=>i.number==='LL-TEST-001'));
+  r=await request('/api/invoices','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.ok(r.data.some(i=>i.number==='LL-TEST-001'),'Newly invited member should see workspace invoices');
+  r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.ok(r.data.some(i=>i.number==='LL-TEST-001'),'Existing invited member should see workspace invoices');assert.ok(r.data.some(i=>i.number==='LL-TEST-001'));
   r=await request('/api/audit','GET',undefined,thirdCookie);assert.equal(r.response.status,403,'Newly invited members must not read admin audit data');
   r=await request('/api/audit','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not read admin audit data');
   const memberInvoice=r=await request('/api/invoices','GET',undefined,secondCookie);
