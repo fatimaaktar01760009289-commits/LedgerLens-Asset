@@ -1,0 +1,260 @@
+import "dotenv/config";
+import express, { Request, Response, NextFunction } from "express";
+import session from "express-session";
+import pgSession from "connect-pg-simple";
+import { Pool } from "pg";
+import bcrypt from "bcryptjs";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { PrismaClient, Prisma, MembershipRole, AuditAction, InvoiceStatus } from "@prisma/client";
+import { z } from "zod";
+import { parse } from "csv-parse/sync";
+import crypto from "node:crypto";
+
+const required = ["DATABASE_URL", "SESSION_SECRET", "APP_ORIGIN"] as const;
+for (const key of required) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
+if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET!.length < 32 || process.env.COOKIE_SECURE !== "true")) {
+  throw new Error("Production requires SESSION_SECRET >= 32 chars and COOKIE_SECURE=true");
+}
+const prisma = new PrismaClient();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined });
+const PgStore = pgSession(session);
+const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", process.env.NODE_ENV === "production" ? 1 : false);
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: false, limit: "1mb" }));
+app.use(session({
+  name: "ledgerlens.sid",
+  store: new PgStore({ pool, tableName: "app_sessions", createTableIfMissing: true }),
+  secret: process.env.SESSION_SECRET!,
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, secure: process.env.COOKIE_SECURE === "true", sameSite: "lax", maxAge: 8 * 60 * 60 * 1000 }
+}));
+declare module "express-session" { interface SessionData { userId?: string; organizationId?: string } }
+type AuthedRequest = Request & { userId: string; organizationId: string; role: MembershipRole };
+const asyncRoute = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
+  (req: Request, res: Response, next: NextFunction) => { void fn(req, res, next).catch(next); };
+const auth = asyncRoute(async (req, res, next) => {
+  const userId = req.session.userId, organizationId = req.session.organizationId;
+  if (!userId || !organizationId) { res.status(401).json({ error: "Authentication required" }); return; }
+  const membership = await prisma.membership.findFirst({ where: { userId, organizationId, user: { disabledAt: null } } });
+  if (!membership) { req.session.destroy(() => undefined); res.status(401).json({ error: "Session is no longer valid" }); return; }
+  Object.assign(req, { userId, organizationId, role: membership.role });
+  next();
+});
+const org = (req: Request) => (req as AuthedRequest).organizationId;
+const actor = (req: Request) => (req as AuthedRequest).userId;
+const role = (req: Request) => (req as AuthedRequest).role;
+const audit = (req: Request, action: AuditAction, entityType: string, entityId?: string, metadata?: Prisma.InputJsonValue) =>
+  prisma.auditLog.create({ data: { organizationId: org(req), actorId: actor(req), action, entityType, entityId, metadata, ipAddress: req.ip } });
+const adminOnly = (req: Request, res: Response, next: NextFunction) => {
+  if (role(req) !== "OWNER" && role(req) !== "ADMIN") { res.status(403).json({ error: "Insufficient permissions" }); return; }
+  next();
+};
+const amount = z.coerce.number().finite().positive().max(999999999999);
+const invoiceInput = z.object({
+  number: z.string().trim().min(1).max(80), customerId: z.string().optional().nullable(),
+  issueDate: z.coerce.date(), dueDate: z.coerce.date().optional().nullable(),
+  currency: z.string().trim().length(3).default("USD"), total: amount,
+  notes: z.string().max(4000).optional().nullable(), status: z.enum(["DRAFT","SENT","VOID"]).default("DRAFT")
+});
+const csvCell = (v: unknown) => String(v ?? "").replace(/[\r\n]+/g, " ").trim();
+const fingerprint = (date: string, description: string, amountValue: string, ref: string) =>
+  crypto.createHash("sha256").update([date, description.toLowerCase(), amountValue, ref].join("|")).digest("hex");
+const recalcInvoice = async (tx: Prisma.TransactionClient, organizationId: string, invoiceId: string) => {
+  const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, organizationId }, include: { payments: true } });
+  if (!invoice) throw new Error("Invoice not found");
+  const paid = invoice.payments.reduce((s, p) => s + Number(p.amount), 0);
+  const total = Number(invoice.total);
+  const status: InvoiceStatus = paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : invoice.status === "VOID" ? "VOID" : invoice.status === "DRAFT" ? "DRAFT" : "SENT";
+  await tx.invoice.update({ where: { id: invoiceId }, data: { status } });
+  return { paid, balance: Math.max(0, total - paid), status };
+};
+app.get("/healthz", asyncRoute(async (_req, res) => {
+  await prisma.$queryRaw`SELECT 1`;
+  res.json({ status: "ok", database: "ok" });
+}));
+app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
+app.post("/api/auth/register", asyncRoute(async (req, res) => {
+  const input = z.object({ name: z.string().trim().min(2).max(100), email: z.string().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(12).max(128), organizationName: z.string().trim().min(2).max(120) }).parse(req.body);
+  const passwordHash = await bcrypt.hash(input.password, 12);
+  const result = await prisma.$transaction(async tx => {
+    const user = await tx.user.create({ data: { name: input.name, email: input.email, passwordHash } });
+    const organization = await tx.organization.create({ data: { name: input.organizationName } });
+    await tx.membership.create({ data: { userId: user.id, organizationId: organization.id, role: "OWNER" } });
+    return { user, organization };
+  });
+  await new Promise<void>((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
+  req.session.userId = result.user.id; req.session.organizationId = result.organization.id;
+  await new Promise<void>((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+  res.status(201).json({ user: { id: result.user.id, name: result.user.name, email: result.user.email }, organization: result.organization });
+}));
+app.post("/api/auth/login", asyncRoute(async (req, res) => {
+  const input = z.object({ email: z.string().email().transform(v => v.toLowerCase()), password: z.string().min(1).max(128), organizationId: z.string().optional() }).parse(req.body);
+  const user = await prisma.user.findUnique({ where: { email: input.email } });
+  if (!user || user.disabledAt || !(await bcrypt.compare(input.password, user.passwordHash))) { res.status(401).json({ error: "Invalid email or password" }); return; }
+  const memberships = await prisma.membership.findMany({ where: { userId: user.id } });
+  const membership = input.organizationId ? memberships.find(m => m.organizationId === input.organizationId) : memberships[0];
+  if (!membership) { res.status(403).json({ error: "No workspace access" }); return; }
+  await new Promise<void>((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
+  req.session.userId = user.id; req.session.organizationId = membership.organizationId;
+  await new Promise<void>((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+  res.json({ user: { id: user.id, name: user.name, email: user.email }, organizationId: membership.organizationId, role: membership.role });
+}));
+app.post("/api/auth/logout", auth, asyncRoute(async (req, res) => {
+  await new Promise<void>((resolve, reject) => req.session.destroy(err => err ? reject(err) : resolve()));
+  res.clearCookie("ledgerlens.sid", { httpOnly: true, secure: process.env.COOKIE_SECURE === "true", sameSite: "lax" });
+  res.status(204).end();
+}));
+app.get("/api/me", auth, asyncRoute(async (req, res) => {
+  const user = await prisma.user.findUnique({ where: { id: actor(req) }, select: { id: true, name: true, email: true } });
+  const workspace = await prisma.organization.findUnique({ where: { id: org(req) }, select: { id: true, name: true, baseCurrency: true } });
+  res.json({ user, workspace, role: role(req) });
+}));
+app.get("/api/customers", auth, asyncRoute(async (req, res) => res.json(await prisma.customer.findMany({ where: { organizationId: org(req) }, orderBy: { name: "asc" } }))));
+app.post("/api/customers", auth, asyncRoute(async (req, res) => {
+  const x = z.object({ name: z.string().trim().min(1).max(160), email: z.string().email().optional().nullable(), phone: z.string().max(50).optional().nullable(), notes: z.string().max(4000).optional().nullable() }).parse(req.body);
+  const row = await prisma.customer.create({ data: { ...x, organizationId: org(req) } });
+  await audit(req, "CREATE", "Customer", row.id); res.status(201).json(row);
+}));
+app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
+  const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: true }, orderBy: { createdAt: "desc" } });
+  res.json(rows.map(i => ({ ...i, paid: i.payments.reduce((s,p)=>s+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)) })));
+}));
+app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
+  const x = invoiceInput.parse(req.body);
+  if (x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
+  const row = await prisma.invoice.create({ data: { ...x, organizationId: org(req), total: new Prisma.Decimal(x.total) } });
+  await audit(req, "CREATE", "Invoice", row.id); res.status(201).json(row);
+}));
+app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
+  const x = invoiceInput.partial().parse(req.body);
+  if (x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
+  const row = await prisma.invoice.update({ where: { id: req.params.id, organizationId: org(req) }, data: { ...x, total: x.total === undefined ? undefined : new Prisma.Decimal(x.total) } });
+  await audit(req, "UPDATE", "Invoice", row.id); res.json(row);
+}));
+app.delete("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
+  const row = await prisma.invoice.findFirst({ where: { id: req.params.id, organizationId: org(req) }, include: { payments: true } });
+  if (!row) { res.status(404).json({ error: "Invoice not found" }); return; }
+  if (row.payments.length) { res.status(409).json({ error: "Invoices with payments cannot be deleted; mark them void instead" }); return; }
+  await prisma.invoice.delete({ where: { id: row.id } }); await audit(req, "DELETE", "Invoice", row.id); res.status(204).end();
+}));
+app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
+  const x = z.object({ amount, transactionId: z.string().optional().nullable(), paidAt: z.coerce.date().default(new Date()), note: z.string().max(1000).optional() }).parse(req.body);
+  const result = await prisma.$transaction(async tx => {
+    const invoice = await tx.invoice.findFirst({ where: { id: req.params.id, organizationId: org(req) }, include: { payments: true } });
+    if (!invoice || invoice.status === "VOID") throw new Error("Invoice unavailable");
+    if (x.transactionId && !await tx.bankTransaction.findFirst({ where: { id: x.transactionId, organizationId: org(req) } })) throw new Error("Transaction not found in this workspace");
+    const paid = invoice.payments.reduce((s,p)=>s+Number(p.amount),0);
+    if (x.amount > Number(invoice.total)-paid+0.000001) throw new Error("Payment exceeds the outstanding balance");
+    const payment = await tx.payment.create({ data: { organizationId: org(req), invoiceId: invoice.id, transactionId: x.transactionId, amount: new Prisma.Decimal(x.amount), paidAt: x.paidAt, note: x.note } });
+    const summary = await recalcInvoice(tx, org(req), invoice.id);
+    if (x.transactionId) {
+      const txPayments = await tx.payment.findMany({ where: { transactionId: x.transactionId } });
+      const bankTx = await tx.bankTransaction.findFirstOrThrow({ where: { id: x.transactionId } });
+      const sum = txPayments.reduce((s,p)=>s+Number(p.amount),0);
+      await tx.bankTransaction.update({ where: { id: bankTx.id }, data: { status: sum >= Number(bankTx.amount) ? "MATCHED" : "PARTIALLY_MATCHED" } });
+    }
+    return { payment, summary };
+  });
+  await audit(req, "PAYMENT_APPLIED", "Payment", result.payment.id, { invoiceId: req.params.id, amount: x.amount });
+  res.status(201).json(result);
+}));
+app.get("/api/transactions", auth, asyncRoute(async (req, res) => res.json(await prisma.bankTransaction.findMany({ where: { organizationId: org(req) }, include: { payments: true }, orderBy: { date: "desc" } }))));
+app.post("/api/transactions", auth, asyncRoute(async (req, res) => {
+  const x = z.object({ date: z.coerce.date(), description: z.string().trim().min(1).max(500), amount: z.coerce.number().finite().refine(v=>v!==0), currency: z.string().length(3).default("USD"), externalRef: z.string().max(160).optional() }).parse(req.body);
+  const fp = fingerprint(x.date.toISOString().slice(0,10), x.description, String(x.amount), x.externalRef ?? "");
+  const existing = await prisma.bankTransaction.findUnique({ where: { organizationId_fingerprint: { organizationId: org(req), fingerprint: fp } } });
+  if (existing) { res.status(409).json({ error: "Duplicate transaction", duplicateId: existing.id }); return; }
+  const row = await prisma.bankTransaction.create({ data: { ...x, organizationId: org(req), fingerprint: fp, amount: new Prisma.Decimal(x.amount) } });
+  await audit(req, "CREATE", "BankTransaction", row.id); res.status(201).json(row);
+}));
+app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
+  const raw = z.object({ csv: z.string().min(1).max(5_000_000) }).parse(req.body).csv;
+  const records = parse(raw, { columns: true, skip_empty_lines: true, bom: true, trim: true, relax_column_count: false }) as Record<string,string>[];
+  if (records.length > 10000) { res.status(413).json({ error: "CSV exceeds 10,000 rows" }); return; }
+  const created: string[] = [], duplicates: number[] = [], rejected: {row:number;reason:string}[] = [];
+  for (let i=0;i<records.length;i++) {
+    const r=records[i]!;
+    const get=(...keys:string[])=>{const key=Object.keys(r).find(k=>keys.includes(k.toLowerCase().replace(/[ _-]/g,"")));return key ? csvCell(r[key]) : "";};
+    const date=get("date","transactiondate"), description=get("description","details","memo"), rawAmount=get("amount","value").replace(/[$,]/g,""), ref=get("reference","ref","transactionid");
+    const n=Number(rawAmount), d=new Date(date);
+    if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0) { rejected.push({row:i+2,reason:"Invalid date, description or non-zero amount"}); continue; }
+    const fp=fingerprint(d.toISOString().slice(0,10),description,String(n),ref);
+    try {
+      const row=await prisma.bankTransaction.create({data:{organizationId:org(req),fingerprint:fp,date:d,description,amount:new Prisma.Decimal(n),externalRef:ref||null,currency:get("currency")||"USD",rawData:r}});
+      created.push(row.id);
+    } catch(e) { if (e instanceof Prisma.PrismaClientKnownRequestError && e.code==="P2002") duplicates.push(i+2); else throw e; }
+  }
+  await audit(req,"IMPORT","BankTransaction",undefined,{created:created.length,duplicates:duplicates.length,rejected:rejected.length});
+  res.status(201).json({created:created.length,duplicates,rejected});
+}));
+app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req,res) => {
+  const x=z.object({amount,paidAt:z.coerce.date().optional(),note:z.string().max(1000).optional()}).parse(req.body);
+  const result=await prisma.$transaction(async tx=>{
+    const [t,i]=await Promise.all([
+      tx.bankTransaction.findFirst({where:{id:req.params.transactionId,organizationId:org(req)}}),
+      tx.invoice.findFirst({where:{id:req.params.invoiceId,organizationId:org(req)},include:{payments:true}})
+    ]);
+    if(!t||!i) throw new Error("Transaction or invoice not found");
+    if(Number(t.amount)<=0) throw new Error("Only incoming positive transactions can be reconciled");
+    const already=(await tx.payment.findMany({where:{transactionId:t.id}})).reduce((s,p)=>s+Number(p.amount),0);
+    const paid=i.payments.reduce((s,p)=>s+Number(p.amount),0);
+    if(x.amount>Number(t.amount)-already+0.000001) throw new Error("Payment exceeds remaining transaction amount");
+    if(x.amount>Number(i.total)-paid+0.000001) throw new Error("Payment exceeds invoice balance");
+    const p=await tx.payment.create({data:{organizationId:org(req),invoiceId:i.id,transactionId:t.id,amount:new Prisma.Decimal(x.amount),paidAt:x.paidAt??t.date,note:x.note}});
+    const summary=await recalcInvoice(tx,org(req),i.id);
+    const txPaid=already+x.amount;
+    await tx.bankTransaction.update({where:{id:t.id},data:{status:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"}});
+    return {payment:p,invoice:summary,transactionStatus:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"};
+  });
+  await audit(req,"PAYMENT_APPLIED","Payment",result.payment.id,{transactionId:req.params.transactionId,invoiceId:req.params.invoiceId,amount:x.amount});
+  res.status(201).json(result);
+}));
+app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
+  const invoices=await prisma.invoice.findMany({where:{organizationId:org(req),status:{not:"VOID"}},include:{payments:true}});
+  const now=new Date();
+  const summary=invoices.reduce((a,i)=>{
+    const paid=i.payments.reduce((s,p)=>s+Number(p.amount),0),balance=Math.max(0,Number(i.total)-paid);
+    a.invoiced+=Number(i.total);a.received+=paid;a.outstanding+=balance;
+    if(balance>0&&i.dueDate&&i.dueDate<now)a.overdue+=balance;
+    return a;
+  },{invoiced:0,received:0,outstanding:0,overdue:0});
+  res.json({...summary,invoiceCount:invoices.length});
+}));
+app.get("/api/export/invoices.csv",auth,asyncRoute(async(req,res)=>{
+  const rows=await prisma.invoice.findMany({where:{organizationId:org(req)},include:{payments:true,customer:true}});
+  const esc=(v:unknown)=>'"'+String(v??"").replace(/"/g,'""')+'"';
+  const csv=[["number","customer","issue_date","due_date","currency","total","paid","balance","status"].join(","),...rows.map(i=>[i.number,i.customer?.name,i.issueDate.toISOString(),i.dueDate?.toISOString(),i.currency,i.total,i.payments.reduce((s,p)=>s+Number(p.amount),0),Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)),i.status].map(esc).join(","))].join("\r\n");
+  await audit(req,"EXPORT","Invoice",undefined,{format:"csv"});res.type("text/csv").attachment("ledgerlens-invoices.csv").send(csv);
+}));
+app.get("/api/backup",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const organizationId=org(req);
+  const [workspace,customers,invoices,transactions,payments]=await Promise.all([
+    prisma.organization.findUnique({where:{id:organizationId}}),
+    prisma.customer.findMany({where:{organizationId}}),
+    prisma.invoice.findMany({where:{organizationId}}),
+    prisma.bankTransaction.findMany({where:{organizationId}}),
+    prisma.payment.findMany({where:{organizationId}})
+  ]);
+  await audit(req,"EXPORT","Backup",undefined,{format:"json"});
+  res.json({format:"ledgerlens-backup-v1",createdAt:new Date().toISOString(),workspace,customers,invoices,transactions,payments});
+}));
+app.get("/api/audit",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const rows=await prisma.auditLog.findMany({where:{organizationId:org(req)},orderBy:{createdAt:"desc"},take:200,include:{actor:{select:{name:true,email:true}}}});
+  res.json(rows);
+}));
+app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
+  if(err instanceof z.ZodError){res.status(400).json({error:"Validation failed",details:err.issues.map(i=>({path:i.path,message:i.message}))});return;}
+  if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2002"){res.status(409).json({error:"A record with this unique value already exists"});return;}
+  const message=err instanceof Error?err.message:"Unexpected server error";
+  const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace"].includes(message);
+  res.status(safe?400:500).json({error:safe?message:"Internal server error"});
+});
+const port=Number(process.env.PORT??3000);
+const server=app.listen(port,"0.0.0.0",()=>process.stdout.write(`LedgerLens API listening on ${port}\n`));
+const shutdown=async()=>{server.close();await prisma.$disconnect();await pool.end();process.exit(0);};
+process.on("SIGTERM",()=>void shutdown());process.on("SIGINT",()=>void shutdown());
