@@ -42,7 +42,68 @@ th{position:sticky;top:0;z-index:1}
 @media(max-width:700px){.top{align-items:flex-start;flex-direction:column}.top .tag{font-size:10px}.nav{top:4px}.nav button{font-size:12px;padding:8px 10px}.stats .card{padding:14px}.stat-value{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
-</style></head><body><div class="shell"><header class="top"><div class="brand">LedgerLens<small>INVOICE & PAYMENT WORKSPACE</small></div><div class="tag">LOCAL-FIRST · YOUR DATA STAYS IN THIS BROWSER</div></header><main class="wrap">
+
+/* Buyer-facing product presentation */
+.sales-hero{max-width:1200px;margin:0 auto;padding:62px 20px 34px;display:grid;grid-template-columns:1.1fr .9fr;gap:34px;align-items:center}
+.sales-kicker{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid #dfe6ff;border-radius:99px;background:#fff;color:#4258b8;font-size:11px;font-weight:800;letter-spacing:1px}
+.sales-hero h1{font-size:clamp(38px,5vw,62px);line-height:1.03;letter-spacing:-2.5px;margin:18px 0;color:#17233b}
+.sales-hero h1 span{background:linear-gradient(100deg,#536dfe,#16a88a);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sales-lead{max-width:590px;color:#60708b;font-size:17px;line-height:1.7}
+.sales-actions{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0}
+.sales-actions a{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:12px 17px;border-radius:11px;font-weight:750}
+.sales-primary{color:#fff;background:linear-gradient(110deg,#536dfe,#3e5de5);box-shadow:0 9px 22px #536dfe35}
+.sales-secondary{color:#2e426e;background:#fff;border:1px solid #dfe6f2}
+.sales-proof{display:flex;gap:20px;flex-wrap:wrap;color:#6c7890;font-size:12px}
+.sales-proof strong{display:block;color:#1d2b46;font-size:14px}
+.sales-preview{position:relative;padding:18px;border:1px solid #e1e8f5;border-radius:24px;background:linear-gradient(145deg,#fff,#eef3ff);box-shadow:0 28px 75px #253d711c;transform:perspective(900px) rotateY(-4deg)}
+.sales-preview:before{content:"";position:absolute;inset:-12px 16px 18px -12px;border:1px solid #dce5ff;border-radius:26px;z-index:-1}
+.preview-top{display:flex;justify-content:space-between;align-items:center;padding:5px 3px 16px;color:#71809a;font-size:11px;font-weight:750}
+.preview-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#18aa79;margin-right:6px}
+.preview-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.preview-stat{padding:13px 10px;background:#fff;border:1px solid #e8edf6;border-radius:12px}
+.preview-stat small{display:block;color:#8792a6;font-size:10px}.preview-stat b{display:block;margin-top:5px;font-size:19px;color:#1e2c49}
+.preview-bars{margin-top:12px;padding:15px;background:#fff;border:1px solid #e8edf6;border-radius:13px}
+.preview-bars strong{font-size:12px}.bar-row{display:grid;grid-template-columns:72px 1fr 45px;gap:8px;align-items:center;margin-top:12px;font-size:10px;color:#738099}
+.bar-track{height:7px;background:#edf1f8;border-radius:10px;overflow:hidden}.bar-fill{height:100%;border-radius:10px;background:linear-gradient(90deg,#657eff,#31b99a)}
+.sales-strip{max-width:1160px;margin:8px auto 48px;padding:0 20px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.sales-feature{padding:20px;border:1px solid #e4eaf5;border-radius:16px;background:#ffffffc9;box-shadow:0 10px 30px #1d31500a}
+.sales-feature .feature-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:#edf1ff;color:#4d65dc;font-size:17px}
+.sales-feature h3{margin:12px 0 6px;font-size:16px}.sales-feature p{margin:0;color:#718099;font-size:13px;line-height:1.65}
+.sales-section{max-width:1160px;margin:0 auto 44px;padding:0 20px}
+.sales-section-head{max-width:680px;margin-bottom:18px}.sales-section-head small{color:#536dfe;font-weight:800;letter-spacing:1.2px}.sales-section-head h2{font-size:clamp(25px,3vw,34px);letter-spacing:-1px;margin:8px 0}.sales-section-head p{color:#6c7a91;line-height:1.7}
+.sales-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.sales-step{padding:20px;border-radius:15px;background:#fff;border:1px solid #e5eaf4}.sales-step em{font-style:normal;color:#536dfe;font-size:12px;font-weight:850}.sales-step h3{margin:9px 0 5px;font-size:15px}.sales-step p{margin:0;color:#728098;font-size:13px;line-height:1.6}
+.sales-honesty{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sales-honesty>div{padding:20px;border-radius:16px;background:#fff;border:1px solid #e4eaf5}.sales-honesty h3{margin:0 0 10px;font-size:15px}.sales-honesty ul{padding-left:18px;margin:0;color:#6c7a91;font-size:13px;line-height:1.9}
+.workspace-heading{max-width:1160px;margin:0 auto;padding:22px 20px 0}.workspace-heading small{color:#536dfe;font-weight:800;letter-spacing:1.2px}.workspace-heading h2{font-size:28px;letter-spacing:-.8px;margin:5px 0}.workspace-heading p{margin:0;color:#718099;font-size:13px}
+@media(max-width:800px){.sales-hero{grid-template-columns:1fr;padding-top:38px}.sales-preview{transform:none}.sales-strip,.sales-steps{grid-template-columns:1fr}.sales-honesty{grid-template-columns:1fr}.sales-hero h1{letter-spacing:-1.6px}}
+</style></head><body><div class="shell"><header class="top"><div class="brand">LedgerLens<small>INVOICE & PAYMENT WORKSPACE</small></div><div class="tag">LOCAL-FIRST · YOUR DATA STAYS IN THIS BROWSER</div></header>
+<section class="sales-hero">
+ <div>
+  <div class="sales-kicker">✦ INVOICE CLARITY, WITHOUT THE SPREADSHEET CHAOS</div>
+  <h1>Know what’s paid.<br><span>Know what’s still due.</span></h1>
+  <p class="sales-lead">LedgerLens helps freelancers and small businesses organise invoices, import bank transactions and review suggested payment matches in one calm, focused workspace.</p>
+  <div class="sales-actions"><a class="sales-primary" href="#workspace">Explore the live workspace →</a><a class="sales-secondary" href="#how-it-works">See how it works</a></div>
+  <div class="sales-proof"><div><strong>CSV-based</strong>Bring your own records</div><div><strong>Human-reviewed</strong>You approve every match</div><div><strong>Local-first</strong>Data stays in your browser</div></div>
+ </div>
+ <div class="sales-preview" aria-label="Illustrative LedgerLens dashboard preview">
+  <div class="preview-top"><span>✦ LedgerLens / Overview</span><span><i class="preview-dot"></i>Illustrative preview</span></div>
+  <div class="preview-cards"><div class="preview-stat"><small>INVOICED</small><b>$8,420</b></div><div class="preview-stat"><small>RECEIVED</small><b>$5,960</b></div><div class="preview-stat"><small>OUTSTANDING</small><b>$2,460</b></div></div>
+  <div class="preview-bars"><strong>Payment overview</strong><div class="bar-row"><span>Received</span><div class="bar-track"><div class="bar-fill" style="width:71%"></div></div><b>71%</b></div><div class="bar-row"><span>Outstanding</span><div class="bar-track"><div class="bar-fill" style="width:29%;background:linear-gradient(90deg,#f0bb64,#e79a56)"></div></div><b>29%</b></div><div class="bar-row"><span>Review queue</span><div class="bar-track"><div class="bar-fill" style="width:42%;background:linear-gradient(90deg,#9aabff,#778cf4)"></div></div><b>Review</b></div></div>
+  <p style="font-size:10px;color:#8b97aa;margin:10px 3px 0">Illustrative figures only — not customer or business performance data.</p>
+ </div>
+</section>
+<section class="sales-strip">
+ <article class="sales-feature"><div class="feature-icon">↗</div><h3>Bring invoices and bank CSVs together</h3><p>Import records from files you already have instead of retyping every transaction.</p></article>
+ <article class="sales-feature"><div class="feature-icon">◎</div><h3>Review suggested payment matches</h3><p>See possible links between incoming payments and invoices, then confirm them yourself.</p></article>
+ <article class="sales-feature"><div class="feature-icon">▤</div><h3>Keep an eye on what remains</h3><p>Track partial payments, outstanding balances and overdue invoices with simple reports.</p></article>
+</section>
+<section class="sales-section" id="how-it-works"><div class="sales-section-head"><small>A SIMPLE WORKFLOW</small><h2>From scattered records to a clearer picture.</h2><p>LedgerLens is designed to keep the reconciliation process understandable and under your control.</p></div>
+ <div class="sales-steps"><article class="sales-step"><em>01 / IMPORT</em><h3>Add your invoices and transactions</h3><p>Create invoices or import invoice and bank transaction CSV files using the supported columns.</p></article><article class="sales-step"><em>02 / REVIEW</em><h3>Check suggested matches</h3><p>Review amount and text clues. Suggestions do not change invoice balances until you confirm.</p></article><article class="sales-step"><em>03 / TRACK</em><h3>Monitor balances and export</h3><p>See paid, partial, unpaid and overdue states, then export records or a JSON backup.</p></article></div>
+</section>
+<section class="sales-section"><div class="sales-section-head"><small>TRANSPARENT PRODUCT SCOPE</small><h2>Useful by design. Honest about its limits.</h2><p>LedgerLens is a local-first software asset, not a hosted accounting platform.</p></div>
+ <div class="sales-honesty"><div><h3>Included today</h3><ul><li>Invoice create, edit, delete and CSV import</li><li>Bank transaction CSV import and duplicate detection</li><li>Suggested matching and manual confirmation</li><li>Partial payments, outstanding and overdue reports</li><li>CSV export and JSON backup / restore</li></ul></div><div><h3>Important limitations</h3><ul><li>No live bank connection or automatic bank sync</li><li>No cloud database, user accounts or team collaboration</li><li>Records are stored in the current browser</li><li>Matching suggestions require human review</li><li>No customers, revenue or traction are being claimed</li></ul></div></div>
+</section>
+<div class="workspace-heading" id="workspace"><small>INTERACTIVE PRODUCT PREVIEW</small><h2>Explore the LedgerLens workspace</h2><p>Try the available invoice, import, reconciliation and reporting tools below.</p></div>
+<main class="wrap">
 <nav class="nav"><button class="active" data-tab="dashboard">Dashboard</button><button data-tab="invoices">Invoices</button><button data-tab="transactions">Transactions</button><button data-tab="reconcile">Reconciliation</button><button data-tab="reports">Reports & Data</button></nav>
 <section id="dashboard" class="section active"><div class="toolbar"><h1>Dashboard</h1><div class="actions"><button class="secondary" id="backupTop">Export backup</button><button id="newTop">＋ New invoice</button></div></div><div class="stats"><div class="card"><div class="stat-label">Total invoiced</div><div class="stat-value" id="sInvoiced">0.00</div></div><div class="card"><div class="stat-label">Received</div><div class="stat-value" id="sReceived">0.00</div></div><div class="card"><div class="stat-label">Outstanding</div><div class="stat-value" id="sOutstanding">0.00</div></div><div class="card"><div class="stat-label">Overdue invoices</div><div class="stat-value" id="sOverdue">0</div></div></div><div class="grid"><div class="panel"><h2>Recent invoices</h2><div id="recent"></div></div><div class="panel"><h2>Quick actions</h2><div class="actions"><button id="newQuick">＋ Create invoice</button><button class="secondary" id="importTxQuick">Import bank CSV</button><button class="secondary" id="runQuick">Run matching</button></div><div class="notice">Matching suggestions are only suggestions. Always review the transaction and invoice before confirming a payment.</div><p class="muted">No bank connection is used. Import a CSV statement exported from your bank.</p></div></div></section>
 <section id="invoices" class="section"><div class="toolbar"><h1>Invoice register</h1><div class="actions"><input class="search" id="invoiceSearch" placeholder="Search invoices…" style="width:190px"><button id="newInvoice">＋ Add invoice</button><button class="secondary" id="importInv">Import CSV</button><button class="secondary" id="exportInv">Export CSV</button></div></div><div class="panel table-wrap" id="invoiceTable"></div></section>
