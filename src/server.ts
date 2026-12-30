@@ -247,6 +247,8 @@ app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
     const existing=await tx.invoice.findFirst({where:{id,organizationId:org(req)},include:{payments:true,lineItems:true}});
     if(!existing)throw new Error("Invoice not found");
     const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
+    if(existing.status==="VOID"&&x.status!==undefined&&x.status!=="VOID")throw new Error("A voided invoice cannot be reactivated");
+    if(existing.payments.length&&x.currency!==undefined&&x.currency!==existing.currency)throw new Error("Invoice currency cannot change after payments are recorded");
     if(nextTotal!==undefined&&nextTotal+0.000001<paid)throw new Error("Invoice total cannot be reduced below recorded payments");
     const storedLineTotal=existing.lineItems.reduce((sum,line)=>sum+Number(line.lineTotal),0);
     if(x.total!==undefined&&!x.lineItems&&existing.lineItems.length&&Math.abs(storedLineTotal-x.total)>0.005)throw new Error("Invoice total must equal its line items; update the line items and total together");
@@ -522,7 +524,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2025"){res.status(404).json({error:"Record not found"});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2034"){res.status(409).json({error:"A concurrent financial update occurred. Refresh and retry."});return;}
   const message=err instanceof Error?err.message:"Unexpected server error";
-  if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"){res.status(409).json({error:message});return;}
+  if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"){res.status(409).json({error:message});return;}
   const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
 });
