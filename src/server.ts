@@ -70,11 +70,11 @@ const adminOnly = (req: Request, res: Response, next: NextFunction) => {
   if (role(req) !== "OWNER" && role(req) !== "ADMIN") { res.status(403).json({ error: "Insufficient permissions" }); return; }
   next();
 };
-const amount = z.coerce.number().finite().positive().max(999999999999);
+const amount = z.coerce.number().finite().positive().max(999999999999).refine(v=>Math.abs(v*100-Math.round(v*100))<0.0000001,"Amount must have at most two decimal places");
 const invoiceInput = z.object({
   number: z.string().trim().min(1).max(80), customerId: z.string().optional().nullable(),
   issueDate: z.coerce.date(), dueDate: z.coerce.date().optional().nullable(),
-  currency: z.string().trim().length(3).default("USD"), total: amount,
+  currency: z.string().trim().regex(/^[A-Z]{3}$/).default("USD"), total: amount,
   notes: z.string().max(4000).optional().nullable(), status: z.enum(["DRAFT","SENT","VOID"]).default("DRAFT")
 });
 const csvCell = (v: unknown) => String(v ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -85,7 +85,7 @@ const recalcInvoice = async (tx: Prisma.TransactionClient, organizationId: strin
   if (!invoice) throw new Error("Invoice not found");
   const paid = invoice.payments.reduce((s, p) => s + Number(p.amount), 0);
   const total = Number(invoice.total);
-  const status: InvoiceStatus = paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : invoice.status === "VOID" ? "VOID" : invoice.status === "DRAFT" ? "DRAFT" : "SENT";
+  const status: InvoiceStatus = invoice.status === "VOID" ? "VOID" : paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : invoice.status === "DRAFT" ? "DRAFT" : "SENT";
   await tx.invoice.update({ where: { id: invoiceId }, data: { status } });
   return { paid, balance: Math.max(0, total - paid), status };
 };
@@ -218,7 +218,7 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
 }));
 app.get("/api/transactions", auth, asyncRoute(async (req, res) => res.json(await prisma.bankTransaction.findMany({ where: { organizationId: org(req) }, include: { payments: true }, orderBy: { date: "desc" } }))));
 app.post("/api/transactions", auth, asyncRoute(async (req, res) => {
-  const x = z.object({ date: z.coerce.date(), description: z.string().trim().min(1).max(500), amount: z.coerce.number().finite().refine(v=>v!==0), currency: z.string().length(3).default("USD"), externalRef: z.string().max(160).optional() }).parse(req.body);
+  const x = z.object({ date: z.coerce.date(), description: z.string().trim().min(1).max(500), amount: z.coerce.number().finite().refine(v=>v!==0&&Math.abs(v*100-Math.round(v*100))<0.0000001), currency: z.string().regex(/^[A-Z]{3}$/).default("USD"), externalRef: z.string().max(160).optional() }).parse(req.body);
   const fp = fingerprint(x.date.toISOString().slice(0,10), x.description, String(x.amount), x.externalRef ?? "");
   const existing = await prisma.bankTransaction.findUnique({ where: { organizationId_fingerprint: { organizationId: org(req), fingerprint: fp } } });
   if (existing) { res.status(409).json({ error: "Duplicate transaction", duplicateId: existing.id }); return; }
@@ -235,7 +235,7 @@ app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
     const get=(...keys:string[])=>{const key=Object.keys(r).find(k=>keys.includes(k.toLowerCase().replace(/[ _-]/g,"")));return key ? csvCell(r[key]) : "";};
     const date=get("date","transactiondate"), description=get("description","details","memo"), rawAmount=get("amount","value").replace(/[$,]/g,""), ref=get("reference","ref","transactionid");
     const n=Number(rawAmount), d=new Date(date);
-    if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0) { rejected.push({row:i+2,reason:"Invalid date, description or non-zero amount"}); continue; }
+    if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0 || Math.abs(n*100-Math.round(n*100))>0.0000001) { rejected.push({row:i+2,reason:"Invalid date, description or non-zero amount"}); continue; }
     const fp=fingerprint(d.toISOString().slice(0,10),description,String(n),ref);
     try {
       const row=await prisma.bankTransaction.create({data:{organizationId:org(req),fingerprint:fp,date:d,description,amount:new Prisma.Decimal(n),externalRef:ref||null,currency:get("currency")||"USD",rawData:r}});
@@ -265,7 +265,7 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     const txPaid=already+x.amount;
     await tx.bankTransaction.update({where:{id:t.id},data:{status:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"}});
     return {payment:p,invoice:summary,transactionStatus:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"};
-  });
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   await audit(req,"PAYMENT_APPLIED","Payment",result.payment.id,{transactionId:req.params.transactionId,invoiceId:req.params.invoiceId,amount:x.amount});
   res.status(201).json(result);
 }));
@@ -325,6 +325,23 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
   if(customerIds.size!==backup.customers.length||invoiceIds.size!==backup.invoices.length||transactionIds.size!==backup.transactions.length) throw new Error("Backup contains duplicate record IDs");
   for(const i of backup.invoices) if(i.customerId && !customerIds.has(i.customerId)) throw new Error("Backup invoice references an unknown customer");
   for(const p of backup.payments) if(!invoiceIds.has(p.invoiceId)||(p.transactionId&&!transactionIds.has(p.transactionId))) throw new Error("Backup payment references an unknown record");
+  const invoiceTotals=new Map(backup.invoices.map(i=>[i.id,Number(i.total)]));
+  const transactionTotals=new Map(backup.transactions.map(t=>[t.id,Number(t.amount)]));
+  const paidTotals=new Map<string,number>(),matchedTotals=new Map<string,number>();
+  const invoicesById=new Map(backup.invoices.map(i=>[i.id,i]));
+  const transactionsById=new Map(backup.transactions.map(t=>[t.id,t]));
+  for(const p of backup.payments){
+    const value=Number(p.amount);
+    if(!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.0000001)throw new Error("Backup contains an invalid payment amount");
+    paidTotals.set(p.invoiceId,(paidTotals.get(p.invoiceId)||0)+value);
+    if(p.transactionId){
+      const transaction=transactionsById.get(p.transactionId)!,invoice=invoicesById.get(p.invoiceId)!;
+      if(Number(transaction.amount)<=0||transaction.currency!==invoice.currency)throw new Error("Backup has an invalid transaction/payment currency link");
+      matchedTotals.set(p.transactionId,(matchedTotals.get(p.transactionId)||0)+value);
+    }
+  }
+  for(const [id,total] of paidTotals)if(total>(invoiceTotals.get(id)??0)+0.000001)throw new Error("Backup payments exceed an invoice total");
+  for(const [id,total] of matchedTotals)if(total>(transactionTotals.get(id)??0)+0.000001)throw new Error("Backup payments exceed a bank transaction amount");
   const result=await prisma.$transaction(async tx=>{
     const organizationId=org(req);
     await tx.payment.deleteMany({where:{organizationId}});
