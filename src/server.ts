@@ -30,6 +30,8 @@ app.use(helmet({ contentSecurityPolicy: { directives: {
 } } }));
 app.use((req,res,next) => {
   const origin = req.get("origin");
+  const unsafeMethod=["POST","PUT","PATCH","DELETE"].includes(req.method);
+  if(unsafeMethod&&!origin){res.status(403).json({error:"Origin header is required for state-changing requests"});return;}
   if (origin) {
     let expected: string;
     try { expected = new URL(process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`).origin; }
