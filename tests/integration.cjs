@@ -77,6 +77,7 @@ async function register(email){
   r=await request('/api/org/members/'+secondUserId,'DELETE',undefined,cookie);assert.equal(r.response.status,204,'Owner must be able to remove a member');
   r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,401,'Removed membership must invalidate the active workspace session');
   r=await request('/api/customers','POST',{name:'Blocked cross-origin'},cookie,'https://attacker.invalid');assert.equal(r.response.status,403,'Cross-origin write must be blocked');
+  r=await request('/api/customers','POST',{name:'Blocked missing origin'},cookie,null);assert.equal(r.response.status,403,'State-changing requests must provide a same-origin header');
   const logout=await request('/api/auth/logout','POST',{},cookie);assert.equal(logout.response.status,204);
   const unauthorized=await request('/api/invoices','GET',undefined,cookie);assert.equal(unauthorized.response.status,401);
   console.log('LedgerLens API integration tests passed: auth, tenant isolation, invoices, partial payments, duplicates, reconciliation, overpayment guard, CSV import, reports, export, backup/restore, audit, CSRF origin guard.');
