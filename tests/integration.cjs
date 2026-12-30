@@ -58,9 +58,10 @@ async function register(email){
   r=await request('/api/backup');assert.equal(r.response.status,200);assert.equal(r.data.format,'ledgerlens-backup-v1');assert.equal(r.data.invoices.length,1);assert.equal(r.data.invoices[0].lineItems.length,2,'Backup must include invoice line items');
   r=await request('/api/backup/restore','POST',r.data);assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.restored,true);
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');assert.equal(r.data[0].lineItems.length,2,'Restore must preserve invoice line items');
+  const restoredCustomerId=r.data[0].customerId;
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
-  r=await request('/api/customers/'+customerId,'DELETE');assert.equal(r.response.status,409,'Customer with linked invoices must not be deleted');
+  r=await request('/api/customers/'+restoredCustomerId,'DELETE');assert.equal(r.response.status,409,'Customer with linked invoices must not be deleted');
   r=await request('/api/org/members');assert.equal(r.response.status,200);assert.ok(r.data.some(m=>m.userId===firstUserId&&m.role==='OWNER'));
   const secondEmail='second-'+Date.now()+'@example.test';
   const secondCookie=await register(secondEmail);
