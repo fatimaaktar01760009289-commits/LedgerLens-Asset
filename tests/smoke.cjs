@@ -11,4 +11,5 @@ for(const token of ['/api/auth/login','/api/auth/register','/api/invoices','/api
 assert.ok(!source.includes('localStorage'),'Financial records must not use browser localStorage');
 assert.ok(!html.includes('Illustrative figures only'),'No fabricated dashboard metrics');
 assert.ok(html.includes('prefers-reduced-motion')||source.includes('prefers-reduced-motion'),'Reduced-motion support is required');
+assert.ok(source.includes("catch{return currency+' '+value.toFixed(2)}"),'Unknown currency codes must not crash dashboard and invoice print views');
 console.log('LedgerLens frontend source checks passed.');
