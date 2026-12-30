@@ -7,10 +7,37 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum MembershipRole { OWNER ADMIN MEMBER }
-enum InvoiceStatus { DRAFT SENT PARTIAL PAID OVERDUE VOID }
-enum TransactionStatus { UNMATCHED PARTIALLY_MATCHED MATCHED IGNORED }
-enum AuditAction { CREATE UPDATE DELETE LOGIN LOGOUT IMPORT EXPORT PAYMENT_APPLIED PAYMENT_REVERSED BACKUP_RESTORED }
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  OVERDUE
+  VOID
+}
+enum TransactionStatus {
+  UNMATCHED
+  PARTIALLY_MATCHED
+  MATCHED
+  IGNORED
+}
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  IMPORT
+  EXPORT
+  PAYMENT_APPLIED
+  PAYMENT_REVERSED
+  BACKUP_RESTORED
+}
 
 model User {
   id           String       @id @default(cuid())
