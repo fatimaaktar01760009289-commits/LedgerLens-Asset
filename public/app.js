@@ -2,7 +2,11 @@
 const $=id=>document.getElementById(id);
 const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[],teamInvites:[],inviteToken:null,inviteInfo:null,pendingInviteOrganizationId:null};
 const today=()=>new Date().toISOString().slice(0,10);
-const money=(n,currency=state.workspace?.baseCurrency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(Number(n)||0);
+const money=(n,currency=state.workspace?.baseCurrency||'USD')=>{
+ const value=Number(n)||0;
+ try{return new Intl.NumberFormat(undefined,{style:'currency',currency}).format(value)}
+ catch{return currency+' '+value.toFixed(2)}
+};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paid=i=>(i.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
 const balance=i=>Math.max(0,Number(i.total)-paid(i));
@@ -294,7 +298,7 @@ $('transactionForm').onsubmit=async e=>{
 function printInvoice(id){
  const i=state.invoices.find(x=>x.id===id);if(!i)return;
  const w=window.open('about:blank','_blank','width=900,height=720');if(!w){alert('Allow pop-ups to print this invoice.');return;}
- const currency=i.currency||state.workspace?.baseCurrency||'USD',fmt=n=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(Number(n)||0);
+ const currency=i.currency||state.workspace?.baseCurrency||'USD',fmt=n=>money(n,currency);
  const lines=(i.lineItems||[]).map(line=>'<tr><td>'+esc(line.description)+'</td><td class="num">'+esc(line.quantity)+'</td><td class="num">'+fmt(line.unitPrice)+'</td><td class="num">'+fmt(line.lineTotal)+'</td></tr>').join('');
  const issued=i.issueDate?new Date(i.issueDate).toLocaleDateString():'—',due=i.dueDate?new Date(i.dueDate).toLocaleDateString():'—';
  const paidValue=paid(i),remaining=balance(i);
