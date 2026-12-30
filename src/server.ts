@@ -446,15 +446,44 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
   res.status(201).json(result);
 }));
 app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
-  const invoices=await prisma.invoice.findMany({where:{organizationId:org(req),status:{not:"VOID"}},include:{payments:true}});
-  const now=new Date();
-  const summary=invoices.reduce((a,i)=>{
-    const paid=i.payments.reduce((s,p)=>s+Number(p.amount),0),balance=Math.max(0,Number(i.total)-paid);
-    a.invoiced+=Number(i.total);a.received+=paid;a.outstanding+=balance;
-    if(balance>0&&i.dueDate&&i.dueDate<now)a.overdue+=balance;
-    return a;
-  },{invoiced:0,received:0,outstanding:0,overdue:0});
-  res.json({...summary,invoiceCount:invoices.length});
+  const invoices=await prisma.invoice.findMany({
+    where:{organizationId:org(req),status:{not:"VOID"}},
+    include:{payments:true}
+  });
+  const today=new Date();
+  today.setUTCHours(0,0,0,0);
+  const groups=new Map<string,{
+    currency:string;invoiceCount:number;invoiced:number;received:number;outstanding:number;
+    overdue:number;overdueInvoiceCount:number;aging:{current:number;days1to30:number;days31to60:number;days61to90:number;over90:number}
+  }>();
+  for(const invoice of invoices){
+    let group=groups.get(invoice.currency);
+    if(!group){
+      group={currency:invoice.currency,invoiceCount:0,invoiced:0,received:0,outstanding:0,overdue:0,overdueInvoiceCount:0,aging:{current:0,days1to30:0,days31to60:0,days61to90:0,over90:0}};
+      groups.set(invoice.currency,group);
+    }
+    const paid=invoice.payments.reduce((sum,payment)=>sum+Number(payment.amount),0);
+    const outstanding=Math.max(0,Number(invoice.total)-paid);
+    group.invoiceCount++;
+    group.invoiced+=Number(invoice.total);
+    group.received+=paid;
+    group.outstanding+=outstanding;
+    if(outstanding>0.005){
+      let ageDays=0;
+      if(invoice.dueDate){
+        const due=new Date(invoice.dueDate);
+        due.setUTCHours(0,0,0,0);
+        ageDays=Math.floor((today.getTime()-due.getTime())/86400000);
+      }
+      if(ageDays<=0)group.aging.current+=outstanding;
+      else if(ageDays<=30){group.aging.days1to30+=outstanding;group.overdueInvoiceCount++;}
+      else if(ageDays<=60){group.aging.days31to60+=outstanding;group.overdueInvoiceCount++;}
+      else if(ageDays<=90){group.aging.days61to90+=outstanding;group.overdueInvoiceCount++;}
+      else{group.aging.over90+=outstanding;group.overdueInvoiceCount++;}
+      if(ageDays>0)group.overdue+=outstanding;
+    }
+  }
+  res.json({asOf:today.toISOString().slice(0,10),currencies:[...groups.values()].sort((a,b)=>a.currency.localeCompare(b.currency))});
 }));
 app.get("/api/export/invoices.csv",auth,asyncRoute(async(req,res)=>{
   const rows=await prisma.invoice.findMany({where:{organizationId:org(req)},include:{payments:true,customer:true,lineItems:true}});
