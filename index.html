@@ -179,19 +179,35 @@ th{position:sticky;top:0;z-index:1}
 </section>
 <div class="workspace-heading" id="workspace" hidden><small>YOUR WORKSPACE</small><h2>Ledger overview</h2><p>Figures are calculated from records in the selected PostgreSQL workspace.</p></div>
 <main class="wrap" id="appContent" hidden>
-<nav class="nav"><button class="active" data-tab="dashboard">Dashboard</button><button data-tab="invoices">Invoices</button><button data-tab="transactions">Transactions</button><button data-tab="reconcile">Reconciliation</button><button data-tab="reports">Reports & Data</button></nav>
+<nav class="nav"><button class="active" data-tab="dashboard">Dashboard</button><button data-tab="invoices">Invoices</button><button data-tab="customers">Customers</button><button data-tab="transactions">Transactions</button><button data-tab="reconcile">Reconciliation</button><button data-tab="reports">Reports & Data</button></nav>
 <section id="dashboard" class="section active"><div class="toolbar"><h1>Dashboard</h1><div class="actions"><button class="secondary" id="backupTop">Export backup</button><button id="newTop">＋ New invoice</button></div></div><div class="stats"><div class="card"><div class="stat-label">Total invoiced</div><div class="stat-value" id="sInvoiced">0.00</div></div><div class="card"><div class="stat-label">Received</div><div class="stat-value" id="sReceived">0.00</div></div><div class="card"><div class="stat-label">Outstanding</div><div class="stat-value" id="sOutstanding">0.00</div></div><div class="card"><div class="stat-label">Overdue invoices</div><div class="stat-value" id="sOverdue">0</div></div></div><div class="grid"><div class="panel"><h2>Recent invoices</h2><div id="recent"></div></div><div class="panel"><h2>Quick actions</h2><div class="actions"><button id="newQuick">＋ Create invoice</button><button class="secondary" id="importTxQuick">Import bank CSV</button><button class="secondary" id="runQuick">Run matching</button></div><div class="notice">Matching suggestions are only suggestions. Review the transaction and invoice before confirming a payment.</div><p class="muted">No direct bank connection is used. Import a CSV statement exported from your bank.</p></div></div></section>
 <section id="invoices" class="section"><div class="toolbar"><h1>Invoice register</h1><div class="actions"><input class="search" id="invoiceSearch" placeholder="Search invoices…" style="width:190px"><button id="newInvoice">＋ Add invoice</button><button class="secondary" id="importInv">Import CSV</button><button class="secondary" id="exportInv">Export CSV</button></div></div><div class="panel table-wrap" id="invoiceTable"></div></section>
+<section id="customers" class="section">
+ <div class="toolbar"><h1>Customers</h1><button id="newCustomer">＋ Add customer</button></div>
+ <p class="muted">Manage customer contact records used on invoices. Customers with linked invoices cannot be deleted.</p>
+ <div class="panel table-wrap" id="customerTable"></div>
+</section>
 <section id="transactions" class="section"><div class="toolbar"><h1>Bank transactions</h1><div class="actions"><button id="importTx">＋ Import bank CSV</button><button class="secondary" id="exportTx">Export CSV</button></div></div><div class="notice">CSV columns supported: date, description, amount, reference. Positive amounts are treated as incoming payments; negative amounts are ignored for matching.</div><div class="panel table-wrap" id="transactionTable"></div></section>
 <section id="reconcile" class="section"><div class="toolbar"><h1>Payment reconciliation</h1><button id="runMatch">↻ Run matching</button></div><div class="notice">Suggestions use amount, invoice number and customer text. Review every suggestion. A suggestion never changes an invoice until you confirm it.</div><div class="panel" id="matches"></div></section>
-<section id="reports" class="section"><div class="toolbar"><h1>Reports & data</h1><button id="backup">Download JSON backup</button></div><div class="grid"><div class="panel"><h2>Outstanding invoices</h2><div id="outstanding"></div></div><div class="panel"><h2>Data management</h2><p class="muted">Records are stored in the selected workspace database. Back up PostgreSQL regularly and test the restore procedure; JSON export is an additional portability tool.</p><div class="actions"><button class="secondary" id="restoreBtn">Restore JSON backup</button><button class="danger" id="clearData">Sign out</button></div><div class="field" style="margin-top:18px"><label>Business name</label><input id="businessName" placeholder="Your business"></div><div class="field"><label>Currency</label><select id="currency"><option>USD</option><option>BDT</option><option>GBP</option><option>EUR</option><option>CAD</option><option>AUD</option><option>INR</option></select></div><button id="savePrefs">Save preferences</button></div></div><div class="panel" style="margin-top:16px"><h2>About LedgerLens</h2><p class="muted">Self-hosted invoice and payment reconciliation software with PostgreSQL persistence. It does not connect directly to banks or move money. Always verify imported data and suggested matches against original statements.</p><small class="muted">Version 3.0.0 · PostgreSQL-backed · Session-authenticated</small></div><div class="panel" style="margin-top:16px"><h2>Workspace audit trail</h2><p class="muted">Recent security and record-management events. Visible to workspace owners and administrators.</p><div id="auditRecords" class="table-wrap"></div></div></section>
+<section id="reports" class="section"><div class="toolbar"><h1>Reports & data</h1><button id="backup">Download JSON backup</button></div><div class="grid"><div class="panel"><h2>Outstanding invoices</h2><div id="outstanding"></div></div><div class="panel"><h2>Data management</h2><p class="muted">Records are stored in the selected workspace database. Back up PostgreSQL regularly and test the restore procedure; JSON export is an additional portability tool.</p><div class="actions"><button class="secondary" id="restoreBtn">Restore JSON backup</button><button class="danger" id="clearData">Sign out</button></div><div class="field" style="margin-top:18px"><label>Business name</label><input id="businessName" placeholder="Your business"></div><div class="field"><label>Currency</label><select id="currency"><option>USD</option><option>BDT</option><option>GBP</option><option>EUR</option><option>CAD</option><option>AUD</option><option>INR</option></select></div><button id="savePrefs">Save preferences</button></div></div><div class="panel" style="margin-top:16px" id="workspaceMembersPanel">
+ <h2>Workspace members</h2>
+ <p class="muted">Add existing LedgerLens accounts to this workspace. The person must register first; this preview does not send invitation emails.</p>
+ <div class="actions" id="memberAddTools" style="margin:12px 0">
+  <input type="email" id="memberEmail" placeholder="Existing user's email" style="flex:1;min-width:190px">
+  <select id="memberRole" aria-label="New member role"><option value="MEMBER">Member</option><option value="ADMIN">Administrator</option></select>
+  <button id="addMember">Add member</button>
+ </div>
+ <div id="memberList" class="table-wrap"></div>
+</div>
+<div class="panel" style="margin-top:16px"><h2>About LedgerLens</h2><p class="muted">Self-hosted invoice and payment reconciliation software with PostgreSQL persistence. It does not connect directly to banks or move money. Always verify imported data and suggested matches against original statements.</p><small class="muted">Version 3.0.0 · PostgreSQL-backed · Session-authenticated</small></div><div class="panel" style="margin-top:16px"><h2>Workspace audit trail</h2><p class="muted">Recent security and record-management events. Visible to workspace owners and administrators.</p><div id="auditRecords" class="table-wrap"></div></div></section>
 </main><footer class="foot">LedgerLens · Organization-scoped records · Verify every reconciliation against source bank statements.</footer></div>
+<div class="modal" id="customerModal"><div class="dialog"><h2 id="customerModalTitle">Add customer</h2><form id="customerForm"><input type="hidden" id="customerEditId"><div class="field"><label>Customer or business name *</label><input id="customerName" required maxlength="160"></div><div class="field"><label>Email</label><input type="email" id="customerEmail" maxlength="254"></div><div class="field"><label>Phone</label><input id="customerPhone" maxlength="50"></div><div class="field"><label>Notes</label><textarea id="customerNotes" rows="3" maxlength="4000"></textarea></div><div class="actions"><button type="button" class="secondary" id="cancelCustomer">Cancel</button><button type="submit">Save customer</button></div></form></div></div>
 <div class="modal" id="invoiceModal"><div class="dialog"><h2 id="modalTitle">New invoice</h2><form id="invoiceForm"><input type="hidden" id="editId"><div class="formgrid"><div class="field"><label>Invoice number *</label><input id="invNo" required maxlength="80"></div><div class="field"><label>Customer *</label><input id="customer" required maxlength="120"></div><div class="field"><label>Issue date *</label><input id="issueDate" type="date" required></div><div class="field"><label>Due date *</label><input id="dueDate" type="date" required></div><div class="field line-items-field"><label>Invoice line items *</label><div id="lineItemsInput"></div><button type="button" class="secondary" id="addLineItem">＋ Add line item</button></div><div class="field"><label>Invoice total *</label><input id="total" type="number" min=".01" step=".01" readonly required></div><div class="field"><label>Notes</label><input id="notes" maxlength="300"></div></div><div class="actions"><button type="button" class="secondary" id="cancelModal">Cancel</button><button type="submit">Save invoice</button></div></form></div></div>
 <input type="file" id="csvFile" accept=".csv,text/csv" hidden><input type="file" id="jsonFile" accept=".json,application/json" hidden>
 <script>
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[]};
+const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[]};
 const today=()=>new Date().toISOString().slice(0,10);
 const money=n=>new Intl.NumberFormat(undefined,{style:'currency',currency:state.workspace?.baseCurrency||'USD'}).format(Number(n)||0);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -229,6 +245,7 @@ async function loadWorkspace(){
  const values=await Promise.all([api('/api/invoices'),api('/api/transactions'),api('/api/customers'),api('/api/memberships')]);
  state.invoices=values[0];state.transactions=values[1];state.customers=values[2];state.memberships=values[3];
  state.payments=state.invoices.flatMap(i=>(i.payments||[]).map(p=>({...p,invoiceId:i.id})));
+ try{state.teamMembers=await api('/api/org/members')}catch{state.teamMembers=[]}
  showWorkspace();render();
  try{renderAudit(await api('/api/audit'))}catch{$('auditRecords').innerHTML='<div class="empty">Audit trail is restricted to workspace owners and administrators.</div>'}
 }
@@ -319,6 +336,45 @@ function invoiceRows(list){
  return'<tr><td><strong>'+esc(i.number)+'</strong>'+(detail?'<small class="muted" style="display:block;max-width:180px;white-space:normal">'+esc(detail)+'</small>':'')+'</td><td>'+esc(i.customer?.name||'—')+'</td><td>'+esc(due)+'</td><td>'+money(i.total)+'</td><td>'+money(paid(i))+'</td><td>'+money(balance(i))+'</td><td><span class="pill '+esc(st)+'">'+esc(st)+'</span></td><td><div class="actions"><button class="secondary" data-print="'+esc(i.id)+'">Print / PDF</button><button class="secondary" data-edit="'+esc(i.id)+'">Edit</button><button class="secondary" data-pay="'+esc(i.id)+'" '+(st==='Void'?'disabled':'')+'>Add payment</button>'+voidAction+'<button class="danger" data-del="'+esc(i.id)+'">Delete</button></div></td></tr>';
  }).join('')+'</tbody></table>';
 }
+function renderCustomers(){
+ $('customerTable').innerHTML=state.customers.length?'<table><thead><tr><th>Customer</th><th>Email</th><th>Phone</th><th>Invoices</th><th>Actions</th></tr></thead><tbody>'+state.customers.map(c=>{
+  const count=state.invoices.filter(i=>i.customerId===c.id).length;
+  return'<tr><td><strong>'+esc(c.name)+'</strong>'+(c.notes?'<small class="muted" style="display:block">'+esc(c.notes)+'</small>':'')+'</td><td>'+esc(c.email||'—')+'</td><td>'+esc(c.phone||'—')+'</td><td>'+count+'</td><td><div class="actions"><button class="secondary" data-customer-edit="'+esc(c.id)+'">Edit</button><button class="danger" data-customer-delete="'+esc(c.id)+'" '+(count?'disabled':'')+'>Delete</button></div></td></tr>';
+ }).join('')+'</tbody></table>':'<div class="empty">No customers yet. Add one here or create one while drafting an invoice.</div>';
+}
+function openCustomerModal(customer){
+ $('customerForm').reset();$('customerEditId').value=customer?.id||'';
+ $('customerModalTitle').textContent=customer?'Edit customer':'Add customer';
+ $('customerName').value=customer?.name||'';$('customerEmail').value=customer?.email||'';
+ $('customerPhone').value=customer?.phone||'';$('customerNotes').value=customer?.notes||'';
+ $('customerModal').classList.add('show');
+}
+function closeCustomerModal(){$('customerModal').classList.remove('show')}
+$('newCustomer').onclick=()=>openCustomerModal();
+$('cancelCustomer').onclick=closeCustomerModal;
+$('customerForm').onsubmit=async e=>{
+ e.preventDefault();const button=$('customerForm').querySelector('button[type=submit]');button.disabled=true;
+ const id=$('customerEditId').value;
+ const data={name:$('customerName').value.trim(),email:$('customerEmail').value.trim()||null,phone:$('customerPhone').value.trim()||null,notes:$('customerNotes').value.trim()||null};
+ try{
+  if(id)await api('/api/customers/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(data)});
+  else await api('/api/customers',{method:'POST',body:JSON.stringify(data)});
+  closeCustomerModal();await refresh();go('customers');
+ }catch(error){alert(error.message)}finally{button.disabled=false}
+};
+function renderTeamMembers(){
+ const canManage=state.role==='OWNER'||state.role==='ADMIN';
+ $('memberAddTools').hidden=!canManage;
+ if(!canManage){$('memberList').innerHTML='<div class="empty">Ask a workspace owner or administrator to manage access.</div>';return}
+ $('memberRole').querySelector('option[value="ADMIN"]').disabled=state.role!=='OWNER';
+ $('memberList').innerHTML=state.teamMembers.length?'<table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>'+state.teamMembers.map(m=>'<tr><td>'+esc(m.name)+'</td><td>'+esc(m.email)+'</td><td>'+esc(m.role)+'</td><td>'+(m.disabled?'Disabled':'Active')+'</td><td>'+(state.role==='OWNER'&&m.role!=='OWNER'?'<button class="danger" data-remove-member="'+esc(m.userId)+'">Remove</button>':'')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No members found.</div>';
+}
+$('addMember').onclick=async()=>{
+ const email=$('memberEmail').value.trim(),memberRole=$('memberRole').value;
+ if(!email)return alert('Enter the email address of a registered LedgerLens user.');
+ try{await api('/api/org/members',{method:'POST',body:JSON.stringify({email,role:memberRole})});$('memberEmail').value='';await refresh()}
+ catch(error){alert(error.message)}
+};
 function txRows(){
  if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
  return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>').join('')+'</tbody></table>';
@@ -335,6 +391,9 @@ function printInvoice(id){
 }
 function bindTables(){
  document.querySelectorAll('[data-print]').forEach(b=>b.onclick=()=>printInvoice(b.dataset.print));
+ document.querySelectorAll('[data-customer-edit]').forEach(b=>b.onclick=()=>openCustomerModal(state.customers.find(c=>c.id===b.dataset.customerEdit)));
+ document.querySelectorAll('[data-customer-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this customer? Linked invoices prevent deletion.'))return;try{await api('/api/customers/'+encodeURIComponent(b.dataset.customerDelete),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
+ document.querySelectorAll('[data-remove-member]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this member from the current workspace? Their account and other workspaces remain unchanged.'))return;try{await api('/api/org/members/'+encodeURIComponent(b.dataset.removeMember),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openModal(state.invoices.find(i=>i.id===b.dataset.edit)));
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this invoice? Invoices with recorded payments cannot be deleted.'))return;try{await api('/api/invoices/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
  document.querySelectorAll('[data-void]').forEach(b=>b.onclick=async()=>{
@@ -360,7 +419,7 @@ function render(){
  const q=($('invoiceSearch')?.value||'').toLowerCase();
  $('invoiceTable').innerHTML=invoiceRows(state.invoices.filter(i=>(i.number+' '+(i.customer?.name||'')).toLowerCase().includes(q)));
  $('transactionTable').innerHTML=txRows();$('outstanding').innerHTML=invoiceRows(state.invoices.filter(i=>balance(i)>.005&&i.status!=='VOID'));
- renderMatches();bindTables();
+ renderCustomers();renderTeamMembers();renderMatches();bindTables();
 }
 function parseCSV(text){
  const out=[];let row=[],value='',quoted=false;
