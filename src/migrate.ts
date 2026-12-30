@@ -40,6 +40,7 @@ async function run(){
       .map(entry=>entry.name)
       .sort();
     const stopAfter=process.env.MIGRATION_UP_TO;
+    if(stopAfter&&process.env.NODE_ENV==="production")throw new Error("MIGRATION_UP_TO is a test-only option and is disabled in production.");
     if(stopAfter&&!entries.includes(stopAfter))throw new Error("MIGRATION_UP_TO does not match a migration directory: "+stopAfter);
     for(const migrationName of entries){
       const sqlPath=path.join(root,migrationName,"migration.sql");
