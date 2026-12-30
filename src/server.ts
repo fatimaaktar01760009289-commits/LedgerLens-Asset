@@ -14,8 +14,8 @@ import path from "node:path";
 
 const required = ["DATABASE_URL", "SESSION_SECRET"] as const;
 for (const key of required) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
-if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET!.length < 32 || process.env.COOKIE_SECURE !== "true")) {
-  throw new Error("Production requires SESSION_SECRET >= 32 chars and COOKIE_SECURE=true");
+if (process.env.NODE_ENV === "production" && (!process.env.APP_ORIGIN || process.env.SESSION_SECRET!.length < 32 || process.env.COOKIE_SECURE !== "true")) {
+  throw new Error("Production requires APP_ORIGIN, SESSION_SECRET >= 32 chars and COOKIE_SECURE=true");
 }
 const prisma = new PrismaClient();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined });
