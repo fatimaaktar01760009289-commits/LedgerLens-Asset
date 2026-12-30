@@ -184,7 +184,7 @@ app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   res.json({...existing,...x,...row,id:existing.id});
 }));
 app.delete("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
-  const row = await prisma.invoice.findFirst({ where: { id: req.params.id, organizationId: org(req) }, include: { payments: true } });
+  const row = await prisma.invoice.findFirst({ where: { id: routeParam(req,"id"), organizationId: org(req) }, include: { payments: true } });
   if (!row) { res.status(404).json({ error: "Invoice not found" }); return; }
   if (row.payments.length) { res.status(409).json({ error: "Invoices with payments cannot be deleted; mark them void instead" }); return; }
   await prisma.invoice.delete({ where: { id: row.id } }); await audit(req, "DELETE", "Invoice", row.id); res.status(204).end();
@@ -192,7 +192,7 @@ app.delete("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
 app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
   const x = z.object({ amount, transactionId: z.string().optional().nullable(), paidAt: z.coerce.date().default(new Date()), note: z.string().max(1000).optional() }).parse(req.body);
   const result = await prisma.$transaction(async tx => {
-    const invoice = await tx.invoice.findFirst({ where: { id: req.params.id, organizationId: org(req) }, include: { payments: true } });
+    const invoice = await tx.invoice.findFirst({ where: { id: routeParam(req,"id"), organizationId: org(req) }, include: { payments: true } });
     if (!invoice || invoice.status === "VOID") throw new Error("Invoice unavailable");
     const paid = invoice.payments.reduce((sum,p)=>sum+Number(p.amount),0);
     if (x.amount > Number(invoice.total)-paid+0.000001) throw new Error("Payment exceeds the outstanding balance");
@@ -215,7 +215,7 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
     }
     return { payment, summary };
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
-  await audit(req, "PAYMENT_APPLIED", "Payment", result.payment.id, { invoiceId: req.params.id, amount: x.amount });
+  await audit(req, "PAYMENT_APPLIED", "Payment", result.payment.id, { invoiceId: routeParam(req,"id"), amount: x.amount });
   res.status(201).json(result);
 }));
 app.get("/api/transactions", auth, asyncRoute(async (req, res) => res.json(await prisma.bankTransaction.findMany({ where: { organizationId: org(req) }, include: { payments: true }, orderBy: { date: "desc" } }))));
@@ -268,7 +268,7 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     await tx.bankTransaction.update({where:{id:t.id},data:{status:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"}});
     return {payment:p,invoice:summary,transactionStatus:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"};
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
-  await audit(req,"PAYMENT_APPLIED","Payment",result.payment.id,{transactionId:req.params.transactionId,invoiceId:req.params.invoiceId,amount:x.amount});
+  await audit(req,"PAYMENT_APPLIED","Payment",result.payment.id,{transactionId:routeParam(req,"transactionId"),invoiceId:routeParam(req,"invoiceId"),amount:x.amount});
   res.status(201).json(result);
 }));
 app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
