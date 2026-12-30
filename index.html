@@ -184,45 +184,273 @@ th{position:sticky;top:0;z-index:1}
 <input type="file" id="csvFile" accept=".csv,text/csv" hidden><input type="file" id="jsonFile" accept=".json,application/json" hidden>
 <script>
 (()=>{'use strict';
-const KEY='ledgerlens.v2';let state=load();let importKind='tx';let pending=[];
-function blank(){return{invoices:[],transactions:[],payments:[],prefs:{business:'',currency:'USD'}}}
-function load(){try{const x=JSON.parse(localStorage.getItem(KEY)||'null');return x&&Array.isArray(x.invoices)&&Array.isArray(x.transactions)&&Array.isArray(x.payments)?x:blank()}catch{return blank()}}
-function save(){localStorage.setItem(KEY,JSON.stringify(state));render()}
-const $=id=>document.getElementById(id);const money=n=>new Intl.NumberFormat(undefined,{style:'currency',currency:state.prefs.currency||'USD'}).format(Number(n)||0);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function paid(id){return state.payments.filter(p=>p.invoiceId===id).reduce((a,p)=>a+p.amount,0)}
-function balance(i){return Math.max(0,Number(i.total)-paid(i.id))}
-function status(i){if(balance(i)<=.005)return'Paid';if(paid(i.id)>.005)return'Partial';if(i.dueDate&&i.dueDate<today())return'Overdue';return'Unpaid'}
-function today(){return new Date().toISOString().slice(0,10)}
+const $=id=>document.getElementById(id);
+const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[]};
+const today=()=>new Date().toISOString().slice(0,10);
+const money=n=>new Intl.NumberFormat(undefined,{style:'currency',currency:state.workspace?.baseCurrency||'USD'}).format(Number(n)||0);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const paid=i=>(i.payments||[]).reduce((a,p)=>a+Number(p.amount),0);
+const balance=i=>Math.max(0,Number(i.total)-paid(i));
+const status=i=>i.status==='VOID'?'Void':balance(i)<=.005?'Paid':paid(i)>.005?'Partial':i.dueDate&&new Date(i.dueDate)<new Date(today())?'Overdue':i.status==='DRAFT'?'Draft':'Unpaid';
+async function api(path,options={}){
+ const headers={...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})};
+ const res=await fetch(path,{...options,headers,credentials:'same-origin'});
+ if(res.status===204)return null;
+ const type=res.headers.get('content-type')||'';
+ const data=type.includes('application/json')?await res.json():await res.text();
+ if(!res.ok)throw new Error(data?.error||data||('Request failed ('+res.status+')'));
+ return data;
+}
+function authMessage(message,kind=''){const el=$('authMessage');el.textContent=message;el.className='auth-message '+kind}
+function authMode(mode){$('loginForm').hidden=mode!=='login';$('registerForm').hidden=mode!=='register';$('showLogin').classList.toggle('active',mode==='login');$('showRegister').classList.toggle('active',mode==='register');authMessage(mode==='login'?'Sign in to your workspace.':'Create an owner account and a new workspace.')}
+$('showLogin').onclick=()=>authMode('login');$('showRegister').onclick=()=>authMode('register');
+function showWorkspace(){
+ $('authGate').hidden=true;$('appContent').hidden=false;$('workspace').hidden=false;$('accountBar').hidden=false;
+ $('accountName').textContent=state.user.name+' · '+state.role;
+ $('workspaceSwitch').innerHTML=state.memberships.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('');
+ $('workspaceSwitch').value=state.workspace.id;
+ $('businessName').value=state.workspace.name;$('currency').value=state.workspace.baseCurrency||'USD';
+ $('sceneConnection').textContent='CONNECTED';$('sceneConnection').style.color='#65dfc1';
+}
+function showSignedOut(message){
+ $('authGate').hidden=false;$('appContent').hidden=true;$('workspace').hidden=true;$('accountBar').hidden=true;
+ $('sceneConnection').textContent='SIGN IN REQUIRED';$('sceneConnection').style.color='#ffcc86';
+ ['sceneInvoiceCount','sceneReceived','sceneOutstanding'].forEach(id=>$(id).textContent='—');
+ if(message)authMessage(message);
+}
+async function loadWorkspace(){
+ const me=await api('/api/me');state.user=me.user;state.workspace=me.workspace;state.role=me.role;
+ const values=await Promise.all([api('/api/invoices'),api('/api/transactions'),api('/api/customers'),api('/api/memberships')]);
+ state.invoices=values[0];state.transactions=values[1];state.customers=values[2];state.memberships=values[3];
+ state.payments=state.invoices.flatMap(i=>(i.payments||[]).map(p=>({...p,invoiceId:i.id})));
+ showWorkspace();render();
+ try{renderAudit(await api('/api/audit'))}catch{$('auditRecords').innerHTML='<div class="empty">Audit trail is restricted to workspace owners and administrators.</div>'}
+}
+function renderAudit(rows){
+ $('auditRecords').innerHTML=rows.length?'<table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Record</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(new Date(x.createdAt).toLocaleString())+'</td><td>'+esc(x.actor?.name||'System')+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.entityType)+' '+esc(x.entityId||'')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No audit events recorded yet.</div>';
+}
+async function refresh(){await loadWorkspace()}
+$('loginForm').onsubmit=async e=>{
+ e.preventDefault();const b=$('loginForm').querySelector('button[type=submit]');b.disabled=true;authMessage('Signing in…');
+ try{await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:$('loginEmail').value.trim(),password:$('loginPassword').value})});await loadWorkspace()}
+ catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
+};
+$('registerForm').onsubmit=async e=>{
+ e.preventDefault();const b=$('registerForm').querySelector('button[type=submit]');b.disabled=true;authMessage('Creating secure workspace…');
+ try{await api('/api/auth/register',{method:'POST',body:JSON.stringify({name:$('registerName').value.trim(),email:$('registerEmail').value.trim(),organizationName:$('registerOrg').value.trim(),password:$('registerPassword').value})});await loadWorkspace()}
+ catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
+};
+async function logout(){try{await api('/api/auth/logout',{method:'POST'})}catch{}state.invoices=[];state.transactions=[];state.customers=[];state.payments=[];state.user=null;state.workspace=null;showSignedOut('You have signed out.')}
+$('signOut').onclick=logout;$('clearData').onclick=logout;
+$('workspaceSwitch').onchange=async()=>{try{await api('/api/org/switch',{method:'POST',body:JSON.stringify({organizationId:$('workspaceSwitch').value})});await loadWorkspace()}catch(e){alert(e.message)}};
 function go(tab){document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id===tab));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));render()}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>go(b.dataset.tab));
-function openModal(inv){$('invoiceForm').reset();$('editId').value=inv?.id||'';$('modalTitle').textContent=inv?'Edit invoice':'New invoice';$('invNo').value=inv?.number||'';$('customer').value=inv?.customer||'';$('issueDate').value=inv?.issueDate||today();$('dueDate').value=inv?.dueDate||today();$('total').value=inv?.total??'';$('notes').value=inv?.notes||'';$('invoiceModal').classList.add('show')}
+function openModal(inv){
+ $('invoiceForm').reset();$('editId').value=inv?.id||'';$('modalTitle').textContent=inv?'Edit invoice':'New invoice';
+ $('invNo').value=inv?.number||'';$('customer').value=inv?.customer?.name||'';
+ $('issueDate').value=inv?.issueDate?new Date(inv.issueDate).toISOString().slice(0,10):today();
+ $('dueDate').value=inv?.dueDate?new Date(inv.dueDate).toISOString().slice(0,10):today();
+ $('total').value=inv?.total??'';$('notes').value=inv?.notes||'';$('invoiceModal').classList.add('show');
+}
 function closeModal(){$('invoiceModal').classList.remove('show')}
-$('cancelModal').onclick=closeModal;$('newTop').onclick=$('newQuick').onclick=$('newInvoice').onclick=()=>openModal();$('invoiceForm').onsubmit=e=>{e.preventDefault();const id=$('editId').value||crypto.randomUUID();const item={id,number:$('invNo').value.trim(),customer:$('customer').value.trim(),issueDate:$('issueDate').value,dueDate:$('dueDate').value,total:Math.round(Number($('total').value)*100)/100,notes:$('notes').value.trim()};if(!item.number||!item.customer||!Number.isFinite(item.total)||item.total<=0)return alert('Enter valid invoice details.');const duplicate=state.invoices.some(x=>x.number.toLowerCase()===item.number.toLowerCase()&&x.id!==id);if(duplicate)return alert('Invoice number already exists.');const old=state.invoices.find(x=>x.id===id);if(old){if(paid(id)>item.total)return alert('Total cannot be less than payments already recorded.');state.invoices=state.invoices.map(x=>x.id===id?item:x)}else state.invoices.unshift(item);closeModal();save()};
-function invoiceRows(list){if(!list.length)return'<div class="empty">No invoices yet. Add an invoice to get started.</div>';return'<table><thead><tr><th>Invoice</th><th>Customer</th><th>Due date</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+list.map(i=>'<tr><td><strong>'+esc(i.number)+'</strong></td><td>'+esc(i.customer)+'</td><td>'+esc(i.dueDate)+'</td><td>'+money(i.total)+'</td><td>'+money(paid(i.id))+'</td><td>'+money(balance(i))+'</td><td><span class="pill '+status(i)+'">'+status(i)+'</span></td><td><div class="actions"><button class="secondary" data-edit="'+i.id+'">Edit</button><button class="danger" data-del="'+i.id+'">Delete</button></div></td></tr>').join('')+'</tbody></table>'}
-function txRows(){if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Match</th></tr></thead><tbody>'+state.transactions.map(t=>{const p=state.payments.find(p=>p.transactionId===t.id);return'<tr><td>'+esc(t.date)+'</td><td>'+esc(t.description)+'</td><td>'+esc(t.reference)+'</td><td>'+money(t.amount)+'</td><td>'+(p?'Confirmed · '+esc(state.invoices.find(i=>i.id===p.invoiceId)?.number||'Invoice'):'Unmatched')+'</td></tr>'}).join('')+'</tbody></table>'}
-function bindTables(){document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openModal(state.invoices.find(i=>i.id===b.dataset.edit)));document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const id=b.dataset.del;if(!confirm('Delete this invoice and its linked payments?'))return;state.invoices=state.invoices.filter(i=>i.id!==id);state.payments=state.payments.filter(p=>p.invoiceId!==id);save()})}
-function render(){const sum=arr=>arr.reduce((a,b)=>a+b,0);const total=sum(state.invoices.map(i=>Number(i.total)));const received=sum(state.payments.map(p=>p.amount));$('sceneInvoiceCount').textContent=state.invoices.length;$('sceneReceived').textContent=money(received);$('sceneOutstanding').textContent=money(sum(state.invoices.map(balance)));$('sInvoiced').textContent=money(total);$('sReceived').textContent=money(received);$('sOutstanding').textContent=money(sum(state.invoices.map(balance)));$('sOverdue').textContent=state.invoices.filter(i=>status(i)==='Overdue').length;$('recent').innerHTML=invoiceRows(state.invoices.slice(0,5));const q=($('invoiceSearch')?.value||'').toLowerCase();$('invoiceTable').innerHTML=invoiceRows(state.invoices.filter(i=>(i.number+' '+i.customer).toLowerCase().includes(q)));$('transactionTable').innerHTML=txRows();$('outstanding').innerHTML=invoiceRows(state.invoices.filter(i=>balance(i)>.005));$('businessName').value=state.prefs.business||'';$('currency').value=state.prefs.currency||'USD';renderMatches();bindTables()}
-$('sceneGoInvoices').onclick=()=>{go('invoices');openModal()};$('sceneGoReconcile').onclick=()=>go('reconcile');
-const sceneStage=$('sceneStage');
-if(sceneStage&&!matchMedia('(prefers-reduced-motion: reduce)').matches){sceneStage.addEventListener('pointermove',e=>{const r=sceneStage.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;sceneStage.style.setProperty('--px',(x*15).toFixed(2)+'deg');sceneStage.style.setProperty('--py',(y*-12).toFixed(2)+'deg')});sceneStage.addEventListener('pointerleave',()=>{sceneStage.style.setProperty('--px','0deg');sceneStage.style.setProperty('--py','0deg')})}
-$('invoiceSearch').oninput=render;
-function parseCSV(text){const rows=[];let row=[],v='',q=false;for(let i=0;i<text.length;i++){const c=text[i];if(q){if(c==='"'&&text[i+1]==='"'){v+='"';i++}else if(c==='"')q=false;else v+=c}else if(c==='"')q=true;else if(c===','){row.push(v);v=''}else if(c==='\n'){row.push(v.replace(/\r$/,''));rows.push(row);row=[];v=''}else v+=c}if(v.length||row.length){row.push(v.replace(/\r$/,''));rows.push(row)}return rows.filter(r=>r.some(x=>x.trim()))}
+$('cancelModal').onclick=closeModal;$('newTop').onclick=$('newQuick').onclick=$('newInvoice').onclick=()=>openModal();
+async function ensureCustomer(name){
+ let customer=state.customers.find(x=>x.name.trim().toLowerCase()===name.trim().toLowerCase());
+ if(!customer)customer=await api('/api/customers',{method:'POST',body:JSON.stringify({name:name.trim()})});
+ if(!state.customers.some(x=>x.id===customer.id))state.customers.push(customer);
+ return customer;
+}
+$('invoiceForm').onsubmit=async e=>{
+ e.preventDefault();const b=$('invoiceForm').querySelector('button[type=submit]');b.disabled=true;
+ try{
+  const id=$('editId').value,customer=await ensureCustomer($('customer').value);
+  const item={number:$('invNo').value.trim(),customerId:customer.id,issueDate:$('issueDate').value,dueDate:$('dueDate').value||null,total:Math.round(Number($('total').value)*100)/100,currency:state.workspace.baseCurrency||'USD',notes:$('notes').value.trim(),status:'DRAFT'};
+  if(!item.number||!Number.isFinite(item.total)||item.total<=0)throw new Error('Enter a valid invoice number and positive amount.');
+  if(id)await api('/api/invoices/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(item)});
+  else await api('/api/invoices',{method:'POST',body:JSON.stringify(item)});
+  closeModal();await refresh();
+ }catch(err){alert(err.message)}finally{b.disabled=false}
+};
+function invoiceRows(list){
+ if(!list.length)return'<div class="empty">No invoices in this workspace yet. Create an invoice to begin.</div>';
+ return'<table><thead><tr><th>Invoice</th><th>Customer</th><th>Due date</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+list.map(i=>{
+ const st=status(i),due=i.dueDate?new Date(i.dueDate).toISOString().slice(0,10):'—';
+ return'<tr><td><strong>'+esc(i.number)+'</strong></td><td>'+esc(i.customer?.name||'—')+'</td><td>'+esc(due)+'</td><td>'+money(i.total)+'</td><td>'+money(paid(i))+'</td><td>'+money(balance(i))+'</td><td><span class="pill '+esc(st)+'">'+esc(st)+'</span></td><td><div class="actions"><button class="secondary" data-edit="'+esc(i.id)+'">Edit</button><button class="secondary" data-pay="'+esc(i.id)+'">Add payment</button><button class="danger" data-del="'+esc(i.id)+'">Delete</button></div></td></tr>';
+ }).join('')+'</tbody></table>';
+}
+function txRows(){
+ if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
+ return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>').join('')+'</tbody></table>';
+}
+function bindTables(){
+ document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openModal(state.invoices.find(i=>i.id===b.dataset.edit)));
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this invoice? Invoices with recorded payments cannot be deleted.'))return;try{await api('/api/invoices/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
+ document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{
+  const invoice=state.invoices.find(i=>i.id===b.dataset.pay);if(!invoice)return;
+  const raw=prompt('Payment amount ('+(state.workspace.baseCurrency||'USD')+'). Outstanding: '+money(balance(invoice)));
+  if(raw===null)return;const amount=Number(raw);if(!Number.isFinite(amount)||amount<=0)return alert('Enter a positive payment amount.');
+  try{await api('/api/invoices/'+encodeURIComponent(invoice.id)+'/payments',{method:'POST',body:JSON.stringify({amount,paidAt:new Date().toISOString()})});await refresh()}catch(e){alert(e.message)}
+ });
+}
+function render(){
+ const sum=arr=>arr.reduce((a,b)=>a+b,0);
+ const invoiced=sum(state.invoices.filter(i=>i.status!=='VOID').map(i=>Number(i.total)));
+ const received=sum(state.payments.map(p=>Number(p.amount)));
+ const outstanding=sum(state.invoices.filter(i=>i.status!=='VOID').map(balance));
+ const overdue=state.invoices.filter(i=>balance(i)>.005&&i.dueDate&&new Date(i.dueDate)<new Date(today())).length;
+ $('sceneInvoiceCount').textContent=String(state.invoices.length);$('sceneReceived').textContent=money(received);$('sceneOutstanding').textContent=money(outstanding);
+ $('sInvoiced').textContent=money(invoiced);$('sReceived').textContent=money(received);$('sOutstanding').textContent=money(outstanding);$('sOverdue').textContent=String(overdue);
+ $('recent').innerHTML=invoiceRows(state.invoices.slice(0,5));
+ const q=($('invoiceSearch')?.value||'').toLowerCase();
+ $('invoiceTable').innerHTML=invoiceRows(state.invoices.filter(i=>(i.number+' '+(i.customer?.name||'')).toLowerCase().includes(q)));
+ $('transactionTable').innerHTML=txRows();$('outstanding').innerHTML=invoiceRows(state.invoices.filter(i=>balance(i)>.005&&i.status!=='VOID'));
+ renderMatches();bindTables();
+}
+function parseCSV(text){
+ const out=[];let row=[],value='',quoted=false;
+ for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){value+='"';i++}else if(c==='"')quoted=false;else value+=c}else if(c==='"')quoted=true;else if(c===','){row.push(value);value=''}else if(c==='\n'){row.push(value.replace(/\r$/,''));out.push(row);row=[];value=''}else value+=c}
+ if(quoted)throw new Error('CSV contains an unclosed quoted field.');
+ if(value.length||row.length){row.push(value.replace(/\r$/,''));out.push(row)}
+ return out.filter(r=>r.some(x=>x.trim()));
+}
 function norm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
-function importCSV(kind){importKind=kind;$('csvFile').click()}
+function importCSV(kind){$('csvFile').dataset.kind=kind;$('csvFile').click()}
 $('importInv').onclick=()=>importCSV('inv');$('importTx').onclick=$('importTxQuick').onclick=()=>importCSV('tx');
-$('csvFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const rows=parseCSV(await file.text());if(rows.length<2)throw Error('CSV has no data rows.');const headers=rows.shift().map(x=>norm(x));const col=(names)=>headers.findIndex(h=>names.includes(h));if(importKind==='inv'){const ix={number:col(['number','invoicenumber','invoice','id']),customer:col(['customer','client','name']),issue:col(['issuedate','date','created']),due:col(['duedate','due']),total:col(['total','amount','invoiceamount']),notes:col(['notes','description'])};if(ix.number<0||ix.customer<0||ix.total<0)throw Error('Invoice CSV needs invoice number, customer and total columns.');let added=0;for(const r of rows){const number=(r[ix.number]||'').trim(),customer=(r[ix.customer]||'').trim(),total=Number((r[ix.total]||'').replace(/[^0-9.-]/g,''));if(!number||!customer||!Number.isFinite(total)||total<=0)continue;if(state.invoices.some(i=>i.number.toLowerCase()===number.toLowerCase()))continue;state.invoices.push({id:crypto.randomUUID(),number,customer,issueDate:r[ix.issue]||today(),dueDate:r[ix.due]||today(),total,notes:ix.notes>=0?r[ix.notes]||'':''});added++}alert('Imported '+added+' invoices.')}else{const ix={date:col(['date','transactiondate','valuedate']),description:col(['description','details','narrative','payee']),amount:col(['amount','credit','deposit']),reference:col(['reference','ref','transactionid'])};if(ix.amount<0)throw Error('Bank CSV needs an amount column.');let added=0;for(const r of rows){const amount=Number((r[ix.amount]||'').replace(/[^0-9.-]/g,''));if(!Number.isFinite(amount)||amount===0)continue;const date=r[ix.date]||'',description=ix.description>=0?r[ix.description]||'':'';const reference=ix.reference>=0?r[ix.reference]||'':'';const signature=[date,description,amount,reference].join('|');if(state.transactions.some(t=>t.signature===signature))continue;state.transactions.push({id:crypto.randomUUID(),date,description,amount,reference,signature});added++}alert('Imported '+added+' transactions.')}save()}catch(err){alert(err.message||'Could not import CSV.')}finally{e.target.value=''}};
-function suggest(t){if(t.amount<=0)return[];const used=state.payments.filter(p=>p.transactionId===t.id).reduce((a,p)=>a+p.amount,0);const available=Math.max(0,t.amount-used);if(!available)return[];return state.invoices.map(i=>{const bal=balance(i);if(bal<=.005)return null;const hay=norm(t.description+' '+t.reference),exactNum=hay.includes(norm(i.number)),customer=norm(i.customer).length>2&&hay.includes(norm(i.customer));const amountScore=Math.abs(available-bal)<.01?3:Math.abs(available-bal)<=1?1:0;const score=(exactNum?5:0)+(customer?3:0)+amountScore;return score?{invoice:i,score,amount:Math.min(available,bal)}:null}).filter(Boolean).sort((a,b)=>b.score-a.score)}
-function renderMatches(){const unmatched=state.transactions.filter(t=>!state.payments.some(p=>p.transactionId===t.id));if(!unmatched.length){$('matches').innerHTML='<div class="empty">No unmatched transactions. Import a bank CSV to begin.</div>';return}$('matches').innerHTML=unmatched.map(t=>{const ss=suggest(t);return'<div style="padding:14px 0;border-bottom:1px solid var(--line)"><strong>'+esc(t.description||'Bank transaction')+'</strong><div class="muted">'+esc(t.date)+' · '+money(t.amount)+' · '+esc(t.reference)+'</div>'+(ss.length?ss.slice(0,3).map(s=>'<div class="notice" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><b>'+esc(s.invoice.number)+'</b> · '+esc(s.invoice.customer)+' · suggested '+money(s.amount)+'</span><button data-confirm="'+t.id+'" data-invoice="'+s.invoice.id+'" data-amount="'+s.amount+'">Confirm payment</button></div>').join(''):'<p class="muted">No confident invoice match found. Check the invoice and transaction manually.</p>')+'</div>'}).join('');document.querySelectorAll('[data-confirm]').forEach(b=>b.onclick=()=>{const t=state.transactions.find(x=>x.id===b.dataset.confirm),i=state.invoices.find(x=>x.id===b.dataset.invoice),amount=Number(b.dataset.amount);if(!t||!i||amount<=0||amount>balance(i)+.005)return alert('This match is no longer valid. Run matching again.');if(!confirm('Confirm '+money(amount)+' payment for invoice '+i.number+'?'))return;state.payments.push({id:crypto.randomUUID(),transactionId:t.id,invoiceId:i.id,amount,date:t.date||today()});save()})}
-$('runMatch').onclick=$('runQuick').onclick=()=>{renderMatches();alert('Matching suggestions refreshed. Review and confirm each one.')};
-function csvEscape(x){return'"'+String(x??'').replace(/"/g,'""')+'"'}function download(name,data,type){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
-function exportCSV(rows,headers,name){download(name,[headers,...rows].map(r=>r.map(csvEscape).join(',')).join('\r\n'),'text/csv;charset=utf-8')}
-$('exportInv').onclick=()=>exportCSV(state.invoices.map(i=>[i.number,i.customer,i.issueDate,i.dueDate,i.total,i.notes]),['invoice_number','customer','issue_date','due_date','total','notes'],'ledgerlens-invoices.csv');
-$('exportTx').onclick=()=>exportCSV(state.transactions.map(t=>[t.date,t.description,t.amount,t.reference]),['date','description','amount','reference'],'ledgerlens-transactions.csv');
-function backup(){download('ledgerlens-backup-'+today()+'.json',JSON.stringify(state,null,2),'application/json')}$('backup').onclick=$('backupTop').onclick=backup;
-$('restoreBtn').onclick=()=>$('jsonFile').click();$('jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const x=JSON.parse(await f.text());if(!x||!Array.isArray(x.invoices)||!Array.isArray(x.transactions)||!Array.isArray(x.payments))throw Error('Invalid LedgerLens backup file.');if(!confirm('Replace current browser data with this backup?'))return;state=x;save();alert('Backup restored.')}catch(err){alert(err.message)}finally{e.target.value=''}};
-$('clearData').onclick=()=>{if(!confirm('Permanently delete all LedgerLens data from this browser? Export a backup first if needed.'))return;state=blank();save()};
-$('savePrefs').onclick=()=>{state.prefs={business:$('businessName').value.trim(),currency:$('currency').value};save();alert('Preferences saved.')};
-$('runQuick').onclick=()=>go('reconcile');$('importTxQuick').onclick=()=>importCSV('tx');
-render();
+$('csvFile').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  const raw=await file.text();
+  if(e.target.dataset.kind==='tx'){
+   const result=await api('/api/import/transactions',{method:'POST',body:JSON.stringify({csv:raw})});
+   await refresh();alert('Created: '+result.created+'\nDuplicate rows: '+result.duplicates.length+'\nRejected rows: '+result.rejected.length);return;
+  }
+  const rows=parseCSV(raw);if(rows.length<2)throw new Error('CSV has no data rows.');
+  const headers=rows.shift().map(norm),col=names=>headers.findIndex(h=>names.includes(h));
+  const ix={number:col(['number','invoicenumber','invoice','id']),customer:col(['customer','client','name']),issue:col(['issuedate','date','created']),due:col(['duedate','due']),total:col(['total','amount','invoiceamount']),notes:col(['notes','description'])};
+  if(ix.number<0||ix.customer<0||ix.total<0)throw new Error('Invoice CSV needs invoice number, customer and total columns.');
+  let added=0,duplicates=0,rejected=0;
+  for(const row of rows){
+   try{
+    const number=(row[ix.number]||'').trim(),name=(row[ix.customer]||'').trim(),total=Number((row[ix.total]||'').replace(/[^0-9.-]/g,''));
+    if(!number||!name||!Number.isFinite(total)||total<=0){rejected++;continue}
+    if(state.invoices.some(i=>i.number.toLowerCase()===number.toLowerCase())){duplicates++;continue}
+    const customer=await ensureCustomer(name);
+    await api('/api/invoices',{method:'POST',body:JSON.stringify({number,customerId:customer.id,issueDate:ix.issue>=0&&row[ix.issue]?row[ix.issue]:today(),dueDate:ix.due>=0&&row[ix.due]?row[ix.due]:null,total,currency:state.workspace.baseCurrency||'USD',notes:ix.notes>=0?row[ix.notes]||'':'',status:'DRAFT'})});
+    added++;
+   }catch(err){if(/unique|already exists/i.test(err.message))duplicates++;else rejected++}
+  }
+  await refresh();alert('Invoices imported: '+added+'\nDuplicates: '+duplicates+'\nRejected: '+rejected);
+ }catch(err){alert(err.message||'Could not import CSV.')}finally{e.target.value=''}
+};
+function suggest(transaction){
+ if(Number(transaction.amount)<=0)return[];
+ const used=(transaction.payments||[]).reduce((a,p)=>a+Number(p.amount),0);
+ const available=Math.max(0,Number(transaction.amount)-used);if(!available)return[];
+ return state.invoices.map(invoice=>{
+  const due=balance(invoice);if(due<=.005||invoice.status==='VOID')return null;
+  const hay=norm(transaction.description+' '+(transaction.externalRef||'')),number=norm(invoice.number),customer=norm(invoice.customer?.name||'');
+  const exact=number.length>1&&hay.includes(number),name=customer.length>2&&hay.includes(customer);
+  const amountScore=Math.abs(available-due)<.01?3:Math.abs(available-due)<=1?1:0;
+  const score=(exact?5:0)+(name?3:0)+amountScore;
+  return score?{invoice,score,amount:Math.min(available,due)}:null;
+ }).filter(Boolean).sort((a,b)=>b.score-a.score);
+}
+function renderMatches(){
+ const open=state.transactions.filter(t=>Number(t.amount)>(t.payments||[]).reduce((a,p)=>a+Number(p.amount),0)+.005);
+ if(!open.length){$('matches').innerHTML='<div class="empty">No unmatched incoming transactions. Import a bank CSV to begin.</div>';return}
+ $('matches').innerHTML=open.map(t=>{
+  const choices=suggest(t);
+  return'<div style="padding:14px 0;border-bottom:1px solid var(--line)"><strong>'+esc(t.description)+'</strong><div class="muted">'+esc(new Date(t.date).toISOString().slice(0,10))+' · '+money(t.amount)+' · '+esc(t.externalRef||'')+'</div>'+
+   (choices.length?choices.slice(0,3).map(x=>'<div class="notice" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><b>'+esc(x.invoice.number)+'</b> · '+esc(x.invoice.customer?.name||'')+' · suggested '+money(x.amount)+'</span><button data-confirm="'+esc(t.id)+'" data-invoice="'+esc(x.invoice.id)+'" data-amount="'+x.amount+'">Confirm payment</button></div>').join(''):'<p class="muted">No confident match found. Review source records manually.</p>')+'</div>';
+ }).join('');
+ document.querySelectorAll('[data-confirm]').forEach(button=>button.onclick=async()=>{
+  const transaction=state.transactions.find(x=>x.id===button.dataset.confirm),invoice=state.invoices.find(x=>x.id===button.dataset.invoice),amount=Number(button.dataset.amount);
+  if(!transaction||!invoice||amount<=0||amount>balance(invoice)+.005)return alert('This match is no longer valid. Refresh and review again.');
+  if(!confirm('Confirm '+money(amount)+' payment for invoice '+invoice.number+'?'))return;
+  try{await api('/api/reconcile/'+encodeURIComponent(transaction.id)+'/'+encodeURIComponent(invoice.id),{method:'POST',body:JSON.stringify({amount})});await refresh()}catch(err){alert(err.message)}
+ });
+}
+$('runMatch').onclick=$('runQuick').onclick=()=>{renderMatches();alert('Suggestions refreshed. Every match still requires confirmation.')};
+function download(name,blob,type){
+ const data=blob instanceof Blob?blob:new Blob([blob],{type:type||'application/octet-stream'});
+ const url=URL.createObjectURL(data),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+function cell(v){return'"'+String(v??'').replace(/"/g,'""')+'"'}
+$('exportInv').onclick=async()=>{
+ try{const res=await fetch('/api/export/invoices.csv',{credentials:'same-origin'});if(!res.ok)throw new Error('Invoice export failed.');download('ledgerlens-invoices.csv',await res.blob())}catch(err){alert(err.message)}
+};
+$('exportTx').onclick=()=>download('ledgerlens-transactions.csv',[['date','description','amount','reference'],...state.transactions.map(t=>[new Date(t.date).toISOString().slice(0,10),t.description,t.amount,t.externalRef])].map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+async function backup(){
+ try{const data=await api('/api/backup');download('ledgerlens-backup-'+today()+'.json',JSON.stringify(data,null,2),'application/json')}catch(err){alert(err.message)}
+}
+$('backup').onclick=$('backupTop').onclick=backup;
+$('restoreBtn').onclick=()=>$('jsonFile').click();
+$('jsonFile').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  const data=JSON.parse(await file.text());if(data.format!=='ledgerlens-backup-v1')throw new Error('Unsupported backup format.');
+  if(!confirm('This will replace all records in this workspace. Export a current backup before continuing. Restore now?'))return;
+  const result=await api('/api/backup/restore',{method:'POST',body:JSON.stringify(data)});await refresh();
+  alert('Restore complete. Invoices: '+result.invoices+', transactions: '+result.transactions+', payments: '+result.payments);
+ }catch(err){alert(err.message)}finally{e.target.value=''}
+};
+$('savePrefs').onclick=async()=>{
+ try{state.workspace=await api('/api/org',{method:'PATCH',body:JSON.stringify({name:$('businessName').value.trim(),baseCurrency:$('currency').value})});await refresh();alert('Workspace settings saved.')}
+ catch(err){alert(err.message)}
+};
+$('invoiceSearch').oninput=render;
+$('sceneGoInvoices').onclick=()=>{if(!state.user){$('loginEmail').focus();return}go('invoices');openModal()};
+$('sceneGoReconcile').onclick=()=>{if(!state.user){$('loginEmail').focus();return}go('reconcile')};
+function initWebGL(){
+ const canvas=$('scene3d');if(!canvas)return;
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,powerPreference:'low-power'});if(!gl)return;
+ const vertex='attribute vec3 p; attribute float c; uniform float t; uniform float aspect; varying float v; void main(){float cy=cos(t*.28),sy=sin(t*.28),cx=cos(t*.17),sx=sin(t*.17);vec3 q=vec3(p.x*cy-p.z*sy,p.y,p.x*sy+p.z*cy);q=vec3(q.x,q.y*cx-q.z*sx,q.y*sx+q.z*cx);float z=q.z+4.2;gl_Position=vec4((q.x/z)*1.52/aspect,(q.y/z)*1.52,0.0,1.0);v=c;}';
+ const fragment='precision mediump float; varying float v; void main(){gl_FragColor=vec4(mix(vec3(.27,.42,.98),vec3(.28,.91,.77),v),.42+.48*v);}';
+ function makeShader(type,source){const sh=gl.createShader(type);gl.shaderSource(sh,source);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));return sh}
+ let program;
+ try{program=gl.createProgram();gl.attachShader(program,makeShader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,makeShader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program))}
+ catch{return}
+ const segments=112,tube=18,R=1.14,r=.075,coords=[],shades=[];
+ const verts=[];
+ for(let i=0;i<segments;i++)for(let j=0;j<tube;j++){
+  const u=i/segments*Math.PI*2,v=j/tube*Math.PI*2;
+  const x=(R+r*Math.cos(v))*Math.cos(u),y=(R+r*Math.cos(v))*Math.sin(u),z=r*Math.sin(v);
+  verts.push([x,y,z,.5+.5*Math.sin(u*2)]);
+ }
+ for(let i=0;i<segments;i++)for(let j=0;j<tube;j++){
+  const a=verts[i*tube+j],b=verts[i*tube+(j+1)%tube],c=verts[((i+1)%segments)*tube+j];
+  coords.push(...a.slice(0,3),...b.slice(0,3),...a.slice(0,3),...c.slice(0,3));
+  shades.push(a[3],b[3],a[3],c[3]);
+ }
+ const pb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(coords),gl.STATIC_DRAW);
+ const cb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(shades),gl.STATIC_DRAW);
+ const pLoc=gl.getAttribLocation(program,'p'),cLoc=gl.getAttribLocation(program,'c'),tLoc=gl.getUniformLocation(program,'t'),aLoc=gl.getUniformLocation(program,'aspect');
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;let raf=0;
+ function draw(now){
+  const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.5),w=Math.max(1,Math.floor(rect.width*dpr)),h=Math.max(1,Math.floor(rect.height*dpr));
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+  gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.enableVertexAttribArray(pLoc);gl.vertexAttribPointer(pLoc,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.enableVertexAttribArray(cLoc);gl.vertexAttribPointer(cLoc,1,gl.FLOAT,false,0,0);
+  gl.uniform1f(tLoc,reduced?0:now*.001);gl.uniform1f(aLoc,w/h);gl.drawArrays(gl.LINES,0,coords.length/3);
+  if(!reduced)raf=requestAnimationFrame(draw);
+ }
+ raf=requestAnimationFrame(draw);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&raf)cancelAnimationFrame(raf);else if(!document.hidden&&!reduced)raf=requestAnimationFrame(draw)});
+}
+const stage=$('sceneStage');
+if(stage&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+ stage.addEventListener('pointermove',e=>{const r=stage.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;stage.style.setProperty('--px',(x*15).toFixed(2)+'deg');stage.style.setProperty('--py',(y*-12).toFixed(2)+'deg')});
+ stage.addEventListener('pointerleave',()=>{stage.style.setProperty('--px','0deg');stage.style.setProperty('--py','0deg')});
+}
+initWebGL();
+(async()=>{
+ try{await loadWorkspace()}
+ catch(err){
+  const m=String(err.message||err);
+  if(m.includes('401')||m.toLowerCase().includes('authentication'))showSignedOut('Sign in or create a workspace to continue.');
+  else showSignedOut('The secure API is not connected at this URL. The public preview host is static; deploy the Docker full-stack application with PostgreSQL to enable account and data workflows.');
+ }
+})();
 })();
 </script></body></html>
