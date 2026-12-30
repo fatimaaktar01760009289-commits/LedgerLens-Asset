@@ -33,11 +33,11 @@ async function register(email){
   r=await request('/api/customers','POST',{name:'Northwind Ltd'});assert.equal(r.response.status,201);const customerId=r.data.id;
   r=await request('/api/invoices','POST',{number:'LL-TEST-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}],currency:'USD',notes:'CI integration invoice',status:'SENT'});
   assert.equal(r.response.status,201,JSON.stringify(r.data));const invoiceId=r.data.id;assert.equal(r.data.lineItems.length,2,'Invoice should persist itemized lines');
-  r=await request('/api/invoices/'+invoiceId,'PATCH',{total:20});assert.equal(r.response.status,409,'Invoice total cannot be lowered below existing payments');
-  r=await request('/api/invoices/'+invoiceId,'PATCH',{lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}]});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.lineItems.length,2);
   r=await request('/api/transactions','POST',{date:'2026-12-02',description:'Wrong currency payment',amount:1,currency:'EUR',externalRef:'WRONG-001'});assert.equal(r.response.status,201);const wrongCurrencyTx=r.data.id;
   r=await request('/api/reconcile/'+wrongCurrencyTx+'/'+invoiceId,'POST',{amount:1});assert.equal(r.response.status,400,'Currency mismatch must be rejected');
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.summary.balance,225);
+  r=await request('/api/invoices/'+invoiceId,'PATCH',{total:20});assert.equal(r.response.status,409,'Invoice total cannot be lowered below existing payments');
+  r=await request('/api/invoices/'+invoiceId,'PATCH',{lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}]});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.lineItems.length,2);
   r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,201);const tx1=r.data.id;
   r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,409,'Duplicate bank transaction must be rejected');
   r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:60});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'PARTIALLY_MATCHED');
