@@ -21,6 +21,7 @@ The browser interface calls the authenticated same-origin API through an externa
 ## Required before production sale/launch
 
 - [ ] Verify GitHub Actions on the latest commit, including TypeScript, build, migration idempotency, PostgreSQL integration, Docker pruned-runtime image and deployed live smoke test.
+- [ ] Verify new payment-reversal and invitation migrations apply on a clean database and on the existing preview DB.
 - [ ] Run the Docker Compose app against PostgreSQL 17 in a clean environment.
 - [ ] Perform browser/device testing of registration, session lifecycle, invoices, CSV import, partial payments, reconciliation, exports, backup and restore.
 - [ ] Perform concurrency tests for two simultaneous payments/reconciliation attempts.
