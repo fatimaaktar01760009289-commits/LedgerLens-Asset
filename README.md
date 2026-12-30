@@ -53,3 +53,19 @@ This repository is a software asset under development, not an established operat
 ## License / evaluation
 
 All rights reserved unless a separate written agreement signed by the rights holder states otherwise. A buyer must independently verify ownership, third-party license obligations, and the exact assets included in any proposed transaction. This repository does not itself transfer intellectual-property ownership.
+
+
+## Full-stack self-hosted backend (active development)
+
+The repository now includes a Node.js/Express API, PostgreSQL/Prisma data model, session authentication, organization-scoped records, invoice/payment/reconciliation endpoints, CSV transaction import, reports, CSV export, audit events, and Docker Compose configuration.
+
+### Local backend setup
+
+1. Copy `.env.example` to `.env` and set a strong `SESSION_SECRET`.
+2. Set `POSTGRES_PASSWORD` and `APP_ORIGIN` in the same `.env` file.
+3. Run `docker compose up --build`.
+4. The API health endpoint is `/healthz`; API routes are under `/api`.
+
+For local development outside Docker, install Node.js 22+, PostgreSQL 17+, run `npm install`, `npx prisma generate`, `npx prisma db push`, then `npm run dev`.
+
+**Status disclosure:** This backend is under active development. The existing static browser interface has not yet been integrated with these APIs. Do not use this build with real financial records until automated integration tests, backup restore, authorization review, deployment verification, and an independent security review have been completed. The Docker bootstrap currently synchronizes the Prisma schema on startup; a reviewed, versioned migration workflow is required before production release.
