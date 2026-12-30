@@ -11,7 +11,7 @@ services:
     dockerContext: .
     region: singapore
     plan: free
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass
     healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
