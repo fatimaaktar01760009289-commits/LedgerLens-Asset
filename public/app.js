@@ -171,7 +171,12 @@ $('addMember').onclick=async()=>{
 };
 function txRows(){
  if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
- return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount,t.currency)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>').join('')+'</tbody></table>';
+ return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Allocated</th><th>Remaining</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>{
+  const allocated=(t.payments||[]).reduce((sum,p)=>sum+Number(p.amount),0);
+  const remaining=Math.max(0,Number(t.amount)-allocated);
+  const details=(t.payments||[]).length?'<small class="muted" style="display:block">'+t.payments.length+' allocation(s) confirmed</small>':'';
+  return'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+details+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount,t.currency)+'</td><td>'+money(allocated,t.currency)+'</td><td>'+money(remaining,t.currency)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>';
+ }).join('')+'</tbody></table>';
 }
 function printInvoice(id){
  const i=state.invoices.find(x=>x.id===id);if(!i)return;
