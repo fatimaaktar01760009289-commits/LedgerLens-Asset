@@ -1,0 +1,134 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MembershipRole { OWNER ADMIN MEMBER }
+enum InvoiceStatus { DRAFT SENT PARTIAL PAID OVERDUE VOID }
+enum TransactionStatus { UNMATCHED PARTIALLY_MATCHED MATCHED IGNORED }
+enum AuditAction { CREATE UPDATE DELETE LOGIN LOGOUT IMPORT EXPORT PAYMENT_APPLIED PAYMENT_REVERSED BACKUP_RESTORED }
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String
+  name         String
+  disabledAt   DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  memberships  Membership[]
+  auditEvents  AuditLog[]   @relation("Actor")
+}
+
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  baseCurrency String      @default("USD")
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  memberships Membership[]
+  customers   Customer[]
+  invoices    Invoice[]
+  transactions BankTransaction[]
+  payments    Payment[]
+  auditLogs   AuditLog[]
+}
+
+model Membership {
+  id             String @id @default(cuid())
+  userId         String
+  organizationId String
+  role           MembershipRole @default(MEMBER)
+  createdAt      DateTime @default(now())
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+}
+
+model Customer {
+  id             String @id @default(cuid())
+  organizationId String
+  name           String
+  email          String?
+  phone          String?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoices       Invoice[]
+  @@index([organizationId, name])
+}
+
+model Invoice {
+  id             String @id @default(cuid())
+  organizationId String
+  customerId     String?
+  number         String
+  issueDate      DateTime
+  dueDate        DateTime?
+  currency       String @default("USD")
+  total          Decimal @db.Decimal(18,2)
+  notes          String?
+  status         InvoiceStatus @default(DRAFT)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  payments       Payment[]
+  @@unique([organizationId, number])
+  @@index([organizationId, status, dueDate])
+}
+
+model BankTransaction {
+  id             String @id @default(cuid())
+  organizationId String
+  fingerprint    String
+  externalRef    String?
+  date           DateTime
+  description    String
+  amount         Decimal @db.Decimal(18,2)
+  currency       String @default("USD")
+  status         TransactionStatus @default(UNMATCHED)
+  rawData        Json?
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payments       Payment[]
+  @@unique([organizationId, fingerprint])
+  @@index([organizationId, date, status])
+}
+
+model Payment {
+  id             String @id @default(cuid())
+  organizationId String
+  invoiceId      String
+  transactionId  String?
+  amount         Decimal @db.Decimal(18,2)
+  paidAt         DateTime
+  note           String?
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice        Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  transaction    BankTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  @@index([organizationId, invoiceId])
+  @@index([organizationId, transactionId])
+}
+
+model AuditLog {
+  id             String @id @default(cuid())
+  organizationId String
+  actorId        String?
+  action         AuditAction
+  entityType     String
+  entityId       String?
+  metadata       Json?
+  ipAddress      String?
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor          User? @relation("Actor", fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([organizationId, createdAt])
+}
