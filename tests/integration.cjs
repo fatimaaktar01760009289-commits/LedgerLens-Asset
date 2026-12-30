@@ -50,6 +50,11 @@ async function register(email){
   r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,409,'Duplicate bank transaction must be rejected');
   r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:60});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'PARTIALLY_MATCHED');
   r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:40});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'MATCHED');
+  const originalPaymentId=r.data.payment.id;
+  r=await request('/api/payments/'+originalPaymentId+'/reverse','POST',{reason:'Wrong allocation amount'});assert.equal(r.response.status,400,'Payment reversal requires a meaningful reason');
+  r=await request('/api/payments/'+originalPaymentId+'/reverse','POST',{reason:'Correct bank allocation entered in error'});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'PARTIALLY_MATCHED');
+  r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:40});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'MATCHED');
+  r=await request('/api/payments/'+originalPaymentId+'/reverse','POST',{reason:'Duplicate reversal attempt with sufficient text'});assert.equal(r.response.status,404,'A reversed payment cannot be reversed a second time');
   r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:1});assert.equal(r.response.status,400,'An already allocated transaction cannot be over-reconciled');
   r=await request('/api/transactions','POST',{date:'2026-12-04',description:'NORTHWIND final transfer',amount:125,currency:'USD',externalRef:'PAY-002'});assert.equal(r.response.status,201);const tx2=r.data.id;
   r=await request('/api/reconcile/'+tx2+'/'+invoiceId,'POST',{amount:125});assert.equal(r.response.status,201);assert.equal(r.data.invoice.status,'PAID');
@@ -95,7 +100,7 @@ async function register(email){
   assert.ok(Number(raceInvoice.paid)<=100.001,'Concurrent reconciliation must not overpay the invoice');
   assert.equal(Number(raceInvoice.paid),70,'Exactly one 70-unit payment should be recorded');
   r=await request('/api/audit');assert.equal(r.response.status,200);
-  assert.ok(r.data.filter(x=>x.action==='PAYMENT_APPLIED').length>=4,'Each successful payment should have an audit event');
+  assert.ok(r.data.filter(x=>x.action==='PAYMENT_APPLIED').length>=4,'Each successful payment should have an audit event');assert.ok(r.data.some(x=>x.action==='PAYMENT_REVERSED'),'Payment reversal must be audited');
   r=await request('/api/customers/'+restoredCustomerId,'DELETE');assert.equal(r.response.status,409,'Customer with linked invoices must not be deleted');
   r=await request('/api/org/members');assert.equal(r.response.status,200);assert.ok(r.data.some(m=>m.userId===firstUserId&&m.role==='OWNER'));
   const secondEmail='second-'+Date.now()+'@example.test';
