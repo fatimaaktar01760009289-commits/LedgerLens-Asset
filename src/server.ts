@@ -424,47 +424,56 @@ app.patch("/api/transactions/:id",auth,asyncRoute(async(req,res)=>{
   }).strict().parse(req.body);
   if(Object.keys(input).length===0){res.status(400).json({error:"Provide at least one transaction field to update"});return;}
   const id=routeParam(req,"id");
-  const existing=await prisma.bankTransaction.findFirst({
-    where:{id,organizationId:org(req)},include:{payments:true}
-  });
-  if(!existing){res.status(404).json({error:"Transaction not found"});return;}
-  if(existing.payments.length){res.status(409).json({error:"Transactions with payment history are locked. Reverse allocations first; original statement data remains as an audit record."});return;}
-  const date=input.date??existing.date,description=input.description??existing.description;
-  const amountValue=input.amount??Number(existing.amount),currency=input.currency??existing.currency;
-  const externalRef=input.externalRef===undefined?existing.externalRef:input.externalRef;
-  const nextFingerprint=fingerprint(date.toISOString().slice(0,10),description,String(amountValue),externalRef??"",currency);
-  const row=await prisma.bankTransaction.update({
-    where:{id:existing.id},
-    data:{date,description,amount:new Prisma.Decimal(amountValue),currency,externalRef,fingerprint:nextFingerprint,status:"UNMATCHED"}
-  });
-  await audit(req,"UPDATE","BankTransaction",row.id,{fields:Object.keys(input)});
+  const row=await prisma.$transaction(async tx=>{
+    const existing=await tx.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
+    if(!existing)throw new Error("Transaction not found");
+    if(existing.payments.length)throw new Error("Transactions with payment history are locked. Reverse allocations first; original statement data remains as an audit record.");
+    const date=input.date??existing.date,description=input.description??existing.description;
+    const amountValue=input.amount??Number(existing.amount),currency=input.currency??existing.currency;
+    const externalRef=input.externalRef===undefined?existing.externalRef:input.externalRef;
+    const nextFingerprint=fingerprint(date.toISOString().slice(0,10),description,String(amountValue),externalRef??"",currency);
+    const updated=await tx.bankTransaction.update({
+      where:{id:existing.id},
+      data:{date,description,amount:new Prisma.Decimal(amountValue),currency,externalRef,fingerprint:nextFingerprint,status:"UNMATCHED"}
+    });
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"UPDATE",entityType:"BankTransaction",entityId:updated.id,metadata:{fields:Object.keys(input)},ipAddress:req.ip}});
+    return updated;
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   res.json(row);
 }));
 app.post("/api/transactions/:id/ignore",auth,asyncRoute(async(req,res)=>{
   const id=routeParam(req,"id");
-  const transaction=await prisma.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
-  if(!transaction){res.status(404).json({error:"Transaction not found"});return;}
-  if(transaction.payments.length){res.status(409).json({error:"A transaction with payment history cannot be ignored"});return;}
-  const row=await prisma.bankTransaction.update({where:{id},data:{status:"IGNORED"}});
-  await audit(req,"UPDATE","BankTransaction",id,{status:"IGNORED"});
+  const row=await prisma.$transaction(async tx=>{
+    const transaction=await tx.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
+    if(!transaction)throw new Error("Transaction not found");
+    if(transaction.payments.length)throw new Error("A transaction with payment history cannot be ignored");
+    const updated=await tx.bankTransaction.update({where:{id},data:{status:"IGNORED"}});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"UPDATE",entityType:"BankTransaction",entityId:id,metadata:{status:"IGNORED"},ipAddress:req.ip}});
+    return updated;
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   res.json(row);
 }));
 app.post("/api/transactions/:id/unignore",auth,asyncRoute(async(req,res)=>{
   const id=routeParam(req,"id");
-  const transaction=await prisma.bankTransaction.findFirst({where:{id,organizationId:org(req)}});
-  if(!transaction){res.status(404).json({error:"Transaction not found"});return;}
-  if(transaction.status!=="IGNORED"){res.status(409).json({error:"Transaction is not ignored"});return;}
-  const row=await prisma.bankTransaction.update({where:{id},data:{status:"UNMATCHED"}});
-  await audit(req,"UPDATE","BankTransaction",id,{status:"UNMATCHED"});
+  const row=await prisma.$transaction(async tx=>{
+    const transaction=await tx.bankTransaction.findFirst({where:{id,organizationId:org(req)}});
+    if(!transaction)throw new Error("Transaction not found");
+    if(transaction.status!=="IGNORED")throw new Error("Transaction is not ignored");
+    const updated=await tx.bankTransaction.update({where:{id},data:{status:"UNMATCHED"}});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"UPDATE",entityType:"BankTransaction",entityId:id,metadata:{status:"UNMATCHED"},ipAddress:req.ip}});
+    return updated;
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   res.json(row);
 }));
 app.delete("/api/transactions/:id",auth,asyncRoute(async(req,res)=>{
   const id=routeParam(req,"id");
-  const transaction=await prisma.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
-  if(!transaction){res.status(404).json({error:"Transaction not found"});return;}
-  if(transaction.payments.length){res.status(409).json({error:"A transaction with payment history cannot be deleted. Reversed and applied allocations are retained for audit."});return;}
-  await prisma.bankTransaction.delete({where:{id}});
-  await audit(req,"DELETE","BankTransaction",id);
+  await prisma.$transaction(async tx=>{
+    const transaction=await tx.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
+    if(!transaction)throw new Error("Transaction not found");
+    if(transaction.payments.length)throw new Error("A transaction with payment history cannot be deleted. Reversed and applied allocations are retained for audit.");
+    await tx.bankTransaction.delete({where:{id}});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"DELETE",entityType:"BankTransaction",entityId:id,ipAddress:req.ip}});
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   res.status(204).end();
 }));
 app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
@@ -826,6 +835,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(message==="Account is disabled"){res.status(403).json({error:message});return;}
   if(message==="Existing account password is invalid"){res.status(401).json({error:"Invalid email or password"});return;}
   if(message==="Your name is required to create an account"){res.status(400).json({error:message});return;}
+  if(message==="Transaction is not ignored"||message==="A transaction with payment history cannot be ignored"||message.startsWith("Transactions with payment history")||message.startsWith("A transaction with payment history cannot be deleted")){res.status(409).json({error:message});return;}
   if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"||message==="Voided invoices are locked; delete only if no payments remain"){res.status(409).json({error:message});return;}
   const safe=["Invoice unavailable","Transaction or invoice not found","Ignored transactions must be restored before applying payments","Ignored transactions must be restored before reconciliation","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
