@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[]};
 const today=()=>new Date().toISOString().slice(0,10);
-const money=n=>new Intl.NumberFormat(undefined,{style:'currency',currency:state.workspace?.baseCurrency||'USD'}).format(Number(n)||0);
+const money=(n,currency=state.workspace?.baseCurrency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(Number(n)||0);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paid=i=>(i.payments||[]).reduce((a,p)=>a+Number(p.amount),0);
 const balance=i=>Math.max(0,Number(i.total)-paid(i));
@@ -126,7 +126,7 @@ function invoiceRows(list){
  const names=(i.lineItems||[]).map(x=>x.description).filter(Boolean);
  const detail=names.slice(0,2).join(' · ')+(names.length>2?' +'+(names.length-2)+' more':'');
  const voidAction=st==='Void'?'':'<button class="danger" data-void="'+esc(i.id)+'">Void</button>';
- const paymentHistory=(i.payments||[]).length?'<details class="payment-history"><summary>'+i.payments.length+' payment record(s) · '+money(paid(i))+'</summary>'+(i.payments||[]).map(p=>'<div class="payment-history-row"><span>'+esc(new Date(p.paidAt).toLocaleDateString())+' · '+money(p.amount)+' · '+(p.transaction?'Bank: '+esc(p.transaction.externalRef||p.transaction.description):'Manual entry')+'</span>'+(state.role==='OWNER'||state.role==='ADMIN'?'<button class="danger" data-reverse-payment="'+esc(p.id)+'">Reverse</button>':'')+'</div>').join('')+'</details>':'';
+ const paymentHistory=(i.payments||[]).length?'<details class="payment-history"><summary>'+i.payments.length+' payment record(s) · '+money(paid(i))+'</summary>'+(i.payments||[]).map(p=>'<div class="payment-history-row"><span>'+esc(new Date(p.paidAt).toLocaleDateString())+' · '+money(p.amount,i.currency)+' · '+(p.transaction?'Bank: '+esc(p.transaction.externalRef||p.transaction.description):'Manual entry')+'</span>'+(state.role==='OWNER'||state.role==='ADMIN'?'<button class="danger" data-reverse-payment="'+esc(p.id)+'">Reverse</button>':'')+'</div>').join('')+'</details>':'';
  return'<tr><td><strong>'+esc(i.number)+'</strong>'+(detail?'<small class="muted" style="display:block;max-width:180px;white-space:normal">'+esc(detail)+'</small>':'')+paymentHistory+'</td><td>'+esc(i.customer?.name||'—')+'</td><td>'+esc(due)+'</td><td>'+money(i.total)+'</td><td>'+money(paid(i))+'</td><td>'+money(balance(i))+'</td><td><span class="pill '+esc(st)+'">'+esc(st)+'</span></td><td><div class="actions"><button class="secondary" data-print="'+esc(i.id)+'">Print / PDF</button><button class="secondary" data-edit="'+esc(i.id)+'">Edit</button><button class="secondary" data-pay="'+esc(i.id)+'" '+(st==='Void'?'disabled':'')+'>Add payment</button>'+voidAction+'<button class="danger" data-del="'+esc(i.id)+'">Delete</button></div></td></tr>';
  }).join('')+'</tbody></table>';
 }
@@ -171,7 +171,7 @@ $('addMember').onclick=async()=>{
 };
 function txRows(){
  if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
- return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>').join('')+'</tbody></table>';
+ return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount,t.currency)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>').join('')+'</tbody></table>';
 }
 function printInvoice(id){
  const i=state.invoices.find(x=>x.id===id);if(!i)return;
@@ -209,19 +209,48 @@ function bindTables(){
   try{await api('/api/invoices/'+encodeURIComponent(invoice.id)+'/payments',{method:'POST',body:JSON.stringify({amount,paidAt:new Date().toISOString()})});await refresh()}catch(e){alert(e.message)}
  });
 }
+function renderReports(){
+ const groups=new Map();
+ for(const invoice of state.invoices.filter(item=>item.status!=='VOID')){
+  const currency=invoice.currency||state.workspace?.baseCurrency||'USD';
+  if(!groups.has(currency))groups.set(currency,{currency,invoiced:0,received:0,outstanding:0,overdue:0,aging:{current:0,days1to30:0,days31to60:0,days61to90:0,over90:0}});
+  const group=groups.get(currency),invoicePaid=paid(invoice),due=balance(invoice);
+  group.invoiced+=Number(invoice.total);group.received+=invoicePaid;group.outstanding+=due;
+  let days=0;
+  if(invoice.dueDate){
+   const dueDate=new Date(invoice.dueDate);dueDate.setUTCHours(0,0,0,0);
+   const now=new Date(today()+'T00:00:00Z');days=Math.floor((now-dueDate)/86400000);
+  }
+  if(due>.005){
+   if(days<=0)group.aging.current+=due;
+   else if(days<=30){group.aging.days1to30+=due;group.overdue+=due;}
+   else if(days<=60){group.aging.days31to60+=due;group.overdue+=due;}
+   else if(days<=90){group.aging.days61to90+=due;group.overdue+=due;}
+   else{group.aging.over90+=due;group.overdue+=due;}
+  }
+ }
+ const rows=[...groups.values()].sort((a,b)=>a.currency.localeCompare(b.currency));
+ $('currencyReports').innerHTML=rows.length?'<table><thead><tr><th>Currency</th><th>Invoiced</th><th>Received</th><th>Outstanding</th><th>Overdue</th></tr></thead><tbody>'+rows.map(g=>'<tr><td><strong>'+esc(g.currency)+'</strong></td><td>'+money(g.invoiced,g.currency)+'</td><td>'+money(g.received,g.currency)+'</td><td>'+money(g.outstanding,g.currency)+'</td><td>'+money(g.overdue,g.currency)+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No reportable invoices yet.</div>';
+ $('agingReports').innerHTML=rows.some(g=>g.outstanding>0.005)?'<table><thead><tr><th>Currency</th><th>Not overdue</th><th>1–30 days</th><th>31–60 days</th><th>61–90 days</th><th>90+ days</th></tr></thead><tbody>'+rows.filter(g=>g.outstanding>0.005).map(g=>'<tr><td><strong>'+esc(g.currency)+'</strong></td><td>'+money(g.aging.current,g.currency)+'</td><td>'+money(g.aging.days1to30,g.currency)+'</td><td>'+money(g.aging.days31to60,g.currency)+'</td><td>'+money(g.aging.days61to90,g.currency)+'</td><td>'+money(g.aging.over90,g.currency)+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No outstanding receivables.</div>';
+}
 function render(){
  const sum=arr=>arr.reduce((a,b)=>a+b,0);
- const invoiced=sum(state.invoices.filter(i=>i.status!=='VOID').map(i=>Number(i.total)));
- const received=sum(state.payments.map(p=>Number(p.amount)));
- const outstanding=sum(state.invoices.filter(i=>i.status!=='VOID').map(balance));
- const overdue=state.invoices.filter(i=>balance(i)>.005&&i.dueDate&&new Date(i.dueDate)<new Date(today())).length;
- $('sceneInvoiceCount').textContent=String(state.invoices.length);$('sceneReceived').textContent=money(received);$('sceneOutstanding').textContent=money(outstanding);
- $('sInvoiced').textContent=money(invoiced);$('sReceived').textContent=money(received);$('sOutstanding').textContent=money(outstanding);$('sOverdue').textContent=String(overdue);
+ const groups=new Map();
+ state.invoices.filter(i=>i.status!=='VOID').forEach(invoice=>{
+  const currency=invoice.currency||state.workspace?.baseCurrency||'USD';
+  if(!groups.has(currency))groups.set(currency,{invoiced:0,received:0,outstanding:0});
+  const g=groups.get(currency);g.invoiced+=Number(invoice.total);g.received+=paid(invoice);g.outstanding+=balance(invoice);
+ });
+ const rows=[...groups.entries()];
+ const displayMetric=key=>rows.length===0?money(0):rows.length===1?money(rows[0][1][key],rows[0][0]):'Multiple currencies';
+ const overdue=state.invoices.filter(i=>i.status!=='VOID'&&balance(i)>.005&&i.dueDate&&new Date(i.dueDate)<new Date(today())).length;
+ $('sceneInvoiceCount').textContent=String(state.invoices.length);$('sceneReceived').textContent=displayMetric('received');$('sceneOutstanding').textContent=displayMetric('outstanding');
+ $('sInvoiced').textContent=displayMetric('invoiced');$('sReceived').textContent=displayMetric('received');$('sOutstanding').textContent=displayMetric('outstanding');$('sOverdue').textContent=String(overdue);
  $('recent').innerHTML=invoiceRows(state.invoices.slice(0,5));
  const q=($('invoiceSearch')?.value||'').toLowerCase();
  $('invoiceTable').innerHTML=invoiceRows(state.invoices.filter(i=>(i.number+' '+(i.customer?.name||'')).toLowerCase().includes(q)));
  $('transactionTable').innerHTML=txRows();$('outstanding').innerHTML=invoiceRows(state.invoices.filter(i=>balance(i)>.005&&i.status!=='VOID'));
- renderCustomers();renderTeamMembers();renderMatches();bindTables();
+ renderCustomers();renderTeamMembers();renderMatches();renderReports();bindTables();
 }
 function norm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
 function importCSV(kind){$('csvFile').dataset.kind=kind;$('csvFile').click()}
@@ -243,7 +272,7 @@ function suggest(transaction){
  const used=(transaction.payments||[]).reduce((a,p)=>a+Number(p.amount),0);
  const available=Math.max(0,Number(transaction.amount)-used);if(!available)return[];
  return state.invoices.map(invoice=>{
-  const due=balance(invoice);if(due<=.005||invoice.status==='VOID')return null;
+  const due=balance(invoice);if(due<=.005||invoice.status==='VOID'||invoice.currency!==transaction.currency)return null;
   const hay=norm(transaction.description+' '+(transaction.externalRef||'')),number=norm(invoice.number),customer=norm(invoice.customer?.name||'');
   const exact=number.length>1&&hay.includes(number),name=customer.length>2&&hay.includes(customer);
   const amountScore=Math.abs(available-due)<.01?3:Math.abs(available-due)<=1?1:0;
@@ -257,12 +286,12 @@ function renderMatches(){
  $('matches').innerHTML=open.map(t=>{
   const choices=suggest(t);
   return'<div style="padding:14px 0;border-bottom:1px solid var(--line)"><strong>'+esc(t.description)+'</strong><div class="muted">'+esc(new Date(t.date).toISOString().slice(0,10))+' · '+money(t.amount)+' · '+esc(t.externalRef||'')+'</div>'+
-   (choices.length?choices.slice(0,3).map(x=>'<div class="notice" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><b>'+esc(x.invoice.number)+'</b> · '+esc(x.invoice.customer?.name||'')+' · suggested '+money(x.amount)+'</span><button data-confirm="'+esc(t.id)+'" data-invoice="'+esc(x.invoice.id)+'" data-amount="'+x.amount+'">Confirm payment</button></div>').join(''):'<p class="muted">No confident match found. Review source records manually.</p>')+'</div>';
+   (choices.length?choices.slice(0,3).map(x=>'<div class="notice" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span><b>'+esc(x.invoice.number)+'</b> · '+esc(x.invoice.customer?.name||'')+' · suggested '+money(x.amount,x.invoice.currency)+'</span><button data-confirm="'+esc(t.id)+'" data-invoice="'+esc(x.invoice.id)+'" data-amount="'+x.amount+'">Confirm payment</button></div>').join(''):'<p class="muted">No confident match found. Review source records manually.</p>')+'</div>';
  }).join('');
  document.querySelectorAll('[data-confirm]').forEach(button=>button.onclick=async()=>{
   const transaction=state.transactions.find(x=>x.id===button.dataset.confirm),invoice=state.invoices.find(x=>x.id===button.dataset.invoice),amount=Number(button.dataset.amount);
   if(!transaction||!invoice||amount<=0||amount>balance(invoice)+.005)return alert('This match is no longer valid. Refresh and review again.');
-  if(!confirm('Confirm '+money(amount)+' payment for invoice '+invoice.number+'?'))return;
+  if(!confirm('Confirm '+money(amount,invoice.currency)+' payment for invoice '+invoice.number+'?'))return;
   try{await api('/api/reconcile/'+encodeURIComponent(transaction.id)+'/'+encodeURIComponent(invoice.id),{method:'POST',body:JSON.stringify({amount})});await refresh()}catch(err){alert(err.message)}
  });
 }
