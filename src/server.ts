@@ -114,6 +114,7 @@ app.get("/healthz", asyncRoute(async (_req, res) => {
   res.json({ status: "ok", database: "ok" });
 }));
 app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
+app.use("/api/invites",rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false}));
 app.post("/api/auth/register", asyncRoute(async (req, res) => {
   const input = z.object({ name: z.string().trim().min(2).max(100), email: z.string().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(12).max(128), organizationName: z.string().trim().min(2).max(120) }).parse(req.body);
   const passwordHash = await bcrypt.hash(input.password, 12);
@@ -222,6 +223,89 @@ app.delete("/api/org/members/:userId",auth,ownerOnly,asyncRoute(async(req,res)=>
   await prisma.membership.delete({where:{id:member.id}});
   await audit(req,"DELETE","Membership",member.id);
   res.status(204).end();
+}));
+app.get("/api/org/invites",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const invites=await prisma.organizationInvite.findMany({
+    where:{organizationId:org(req),acceptedAt:null,expiresAt:{gt:new Date()}},
+    select:{id:true,email:true,role:true,expiresAt:true,createdAt:true},
+    orderBy:{createdAt:"desc"}
+  });
+  res.json(invites);
+}));
+app.post("/api/org/invites",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const input=z.object({email:z.string().email().max(254).transform(v=>v.toLowerCase()),role:z.enum(["ADMIN","MEMBER"]).default("MEMBER")}).parse(req.body);
+  if(input.role==="ADMIN"&&role(req)!=="OWNER"){res.status(403).json({error:"Only the workspace owner can invite administrators"});return;}
+  const existingUser=await prisma.user.findUnique({where:{email:input.email}});
+  if(existingUser){
+    const membership=await prisma.membership.findFirst({where:{userId:existingUser.id,organizationId:org(req)}});
+    if(membership){res.status(409).json({error:"This user is already a member of the workspace"});return;}
+  }
+  const activeInvite=await prisma.organizationInvite.findFirst({where:{organizationId:org(req),email:input.email,acceptedAt:null,expiresAt:{gt:new Date()}}});
+  if(activeInvite){res.status(409).json({error:"An active invitation already exists for this email",inviteId:activeInvite.id});return;}
+  const token=crypto.randomBytes(32).toString("base64url");
+  const tokenHash=crypto.createHash("sha256").update(token).digest("hex");
+  const expiresAt=new Date(Date.now()+7*24*60*60*1000);
+  const invite=await prisma.organizationInvite.create({data:{
+    organizationId:org(req),email:input.email,role:input.role,tokenHash,expiresAt,createdBy:actor(req)
+  }});
+  await audit(req,"CREATE","OrganizationInvite",invite.id,{email:input.email,role:input.role,expiresAt:expiresAt.toISOString()});
+  const base=process.env.APP_ORIGIN||`${req.protocol}://${req.get("host")}`;
+  const inviteUrl=new URL("/",base);
+  inviteUrl.searchParams.set("invite",token);
+  res.status(201).json({id:invite.id,email:invite.email,role:invite.role,expiresAt:invite.expiresAt,inviteUrl:inviteUrl.toString()});
+}));
+app.delete("/api/org/invites/:id",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const id=routeParam(req,"id");
+  const invite=await prisma.organizationInvite.findFirst({where:{id,organizationId:org(req),acceptedAt:null}});
+  if(!invite){res.status(404).json({error:"Pending invitation not found"});return;}
+  await prisma.$transaction(async tx=>{
+    await tx.organizationInvite.delete({where:{id:invite.id}});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"DELETE",entityType:"OrganizationInvite",entityId:invite.id,metadata:{email:invite.email},ipAddress:req.ip}});
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  res.status(204).end();
+}));
+app.get("/api/invites/:token",asyncRoute(async(req,res)=>{
+  const token=routeParam(req,"token");
+  if(!/^[A-Za-z0-9_-]{40,60}$/.test(token)){res.status(404).json({error:"Invitation not found or expired"});return;}
+  const tokenHash=crypto.createHash("sha256").update(token).digest("hex");
+  const invite=await prisma.organizationInvite.findFirst({
+    where:{tokenHash,acceptedAt:null,expiresAt:{gt:new Date()}},
+    include:{organization:{select:{name:true}},creator:{select:{name:true}}}
+  });
+  if(!invite){res.status(404).json({error:"Invitation not found or expired"});return;}
+  const existingUser=await prisma.user.findUnique({where:{email:invite.email},select:{id:true,name:true,disabledAt:true}});
+  if(existingUser?.disabledAt){res.status(403).json({error:"This account is disabled. Contact the workspace owner."});return;}
+  res.json({email:invite.email,role:invite.role,organizationName:invite.organization.name,invitedBy:invite.creator.name,expiresAt:invite.expiresAt,existingUser:!!existingUser,existingName:existingUser?.name??null});
+}));
+app.post("/api/invites/accept",asyncRoute(async(req,res)=>{
+  const input=z.object({token:z.string().min(40).max(60),name:z.string().trim().min(2).max(100).optional(),password:z.string().min(12).max(128)}).parse(req.body);
+  const tokenHash=crypto.createHash("sha256").update(input.token).digest("hex");
+  const now=new Date();
+  const result=await prisma.$transaction(async tx=>{
+    const invite=await tx.organizationInvite.findFirst({where:{tokenHash,acceptedAt:null,expiresAt:{gt:now}}});
+    if(!invite)throw new Error("Invitation not found or expired");
+    let user=await tx.user.findUnique({where:{email:invite.email}});
+    if(user){
+      if(user.disabledAt)throw new Error("Account is disabled");
+      if(!await bcrypt.compare(input.password,user.passwordHash))throw new Error("Existing account password is invalid");
+    }else{
+      if(!input.name)throw new Error("Your name is required to create an account");
+      user=await tx.user.create({data:{email:invite.email,name:input.name,passwordHash:await bcrypt.hash(input.password,12)}});
+    }
+    let membership=await tx.membership.findFirst({where:{userId:user.id,organizationId:invite.organizationId}});
+    if(!membership){
+      membership=await tx.membership.create({data:{userId:user.id,organizationId:invite.organizationId,role:invite.role}});
+    }
+    await tx.organizationInvite.update({where:{id:invite.id},data:{acceptedAt:now}});
+    await tx.auditLog.create({data:{organizationId:invite.organizationId,actorId:user.id,action:"CREATE",entityType:"Membership",entityId:membership.id,metadata:{invitationId:invite.id,email:invite.email,role:membership.role},ipAddress:req.ip}});
+    const organization=await tx.organization.findUniqueOrThrow({where:{id:invite.organizationId},select:{id:true,name:true,baseCurrency:true}});
+    return {user,organization,role:membership.role};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
+  await new Promise<void>((resolve,reject)=>req.session.regenerate(err=>err?reject(err):resolve()));
+  req.session.userId=result.user.id;
+  req.session.organizationId=result.organization.id;
+  await new Promise<void>((resolve,reject)=>req.session.save(err=>err?reject(err):resolve()));
+  res.status(201).json({user:{id:result.user.id,name:result.user.name,email:result.user.email},workspace:result.organization,role:result.role});
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
   const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: { include: { transaction: { select: { id: true, externalRef: true, description: true } } } }, lineItems: true }, orderBy: { createdAt: "desc" } });
@@ -620,9 +704,13 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2025"){res.status(404).json({error:"Record not found"});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2034"){res.status(409).json({error:"A concurrent financial update occurred. Refresh and retry."});return;}
   const message=err instanceof Error?err.message:"Unexpected server error";
-  if(["Invoice not found","Payment not found","Transaction or invoice not found","Transaction not found in this workspace","Workspace not found"].includes(message)){
+  if(["Invoice not found","Payment not found","Transaction or invoice not found","Transaction not found in this workspace","Workspace not found","Invitation not found or expired","Pending invitation not found"].includes(message)){
     res.status(404).json({error:message});return;
   }
+  if(message==="Invitation has already been accepted"){res.status(410).json({error:message});return;}
+  if(message==="Account is disabled"){res.status(403).json({error:message});return;}
+  if(message==="Existing account password is invalid"){res.status(401).json({error:"Invalid email or password"});return;}
+  if(message==="Your name is required to create an account"){res.status(400).json({error:message});return;}
   if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"||message==="Voided invoices are locked; delete only if no payments remain"){res.status(409).json({error:message});return;}
   const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
