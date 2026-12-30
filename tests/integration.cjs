@@ -61,8 +61,6 @@ async function register(email){
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:1,paidAt:'2026-12-05'});assert.equal(r.response.status,400,'Overpayment must be blocked');
   const csv='date,description,amount,reference,currency\n2026-12-06,Other payment,12.50,BATCH-01,USD\n2026-12-06,Other payment,12.50,BATCH-01,USD';
   r=await request('/api/import/transactions','POST',{csv});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.created,1);assert.equal(r.data.duplicates.length,1);
-  r=await request('/api/invoices','POST',{number:'LL-EUR-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:45,lineItems:[{description:'Euro work',quantity:1,unitPrice:45}],currency:'EUR',status:'SENT'});assert.equal(r.response.status,201);
-  r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.ok(Array.isArray(r.data.currencies));const usdReport=r.data.currencies.find(x=>x.currency==='USD'),eurReport=r.data.currencies.find(x=>x.currency==='EUR');assert.ok(usdReport&&eurReport,'Report must separate USD and EUR rather than add them together');assert.equal(usdReport.invoiceCount,1);assert.equal(Number(usdReport.outstanding),0);assert.equal(Number(eurReport.outstanding),45);
   r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\/csv/);assert.match(r.data,/LL-TEST-001/);assert.ok(r.data.includes("'=1+1"),'CSV export must neutralize spreadsheet formula injection');
   r=await request('/api/export/transactions.csv');assert.equal(r.response.status,200);assert.ok((r.response.headers.get('content-type')||'').includes('text/csv'));
   assert.ok(r.data.includes("'=1+1"),'Transaction CSV export must neutralize spreadsheet formula injection');
@@ -72,6 +70,8 @@ async function register(email){
   const restoredCustomerId=r.data[0].customerId;
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
+  r=await request('/api/invoices','POST',{number:'LL-EUR-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:45,lineItems:[{description:'Euro work',quantity:1,unitPrice:45}],currency:'EUR',status:'SENT'});assert.equal(r.response.status,201);
+  r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.ok(Array.isArray(r.data.currencies));const usdReport=r.data.currencies.find(x=>x.currency==='USD'),eurReport=r.data.currencies.find(x=>x.currency==='EUR');assert.ok(usdReport&&eurReport,'Report must separate USD and EUR rather than add them together');assert.equal(usdReport.invoiceCount,1);assert.equal(Number(usdReport.outstanding),0);assert.equal(Number(eurReport.outstanding),45);
   r=await request('/api/invoices','POST',{number:'LL-VOID-001',customerId:restoredCustomerId,issueDate:'2026-12-08',dueDate:'2027-01-15',total:30,lineItems:[{description:'Voided invoice',quantity:1,unitPrice:30}],currency:'USD',status:'SENT'});
   assert.equal(r.response.status,201);const voidInvoiceId=r.data.id;
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'VOID'});assert.equal(r.response.status,200);
@@ -111,7 +111,7 @@ async function register(email){
   r=await request('/api/org/members');assert.equal(r.response.status,200);assert.ok(r.data.some(m=>m.userId===secondUserId&&m.role==='MEMBER'));
   r=await request('/api/org/members','POST',{email:'unregistered-'+Date.now()+'@example.test',role:'MEMBER'});assert.equal(r.response.status,404,'Unknown emails must not be silently invited');
   r=await request('/api/org/switch','POST',{organizationId:firstWorkspaceId},secondCookie);assert.equal(r.response.status,200);
-  r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,3,'Authorized member should see all workspace invoices');assert.ok(r.data.some(i=>i.number==='LL-TEST-001'));
+  r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,4,'Authorized member should see all workspace invoices');assert.ok(r.data.some(i=>i.number==='LL-TEST-001'));
   r=await request('/api/audit','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not read admin audit data');
   r=await request('/api/backup','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not export workspace backup');
   r=await request('/api/org','PATCH',{name:'Unauthorized workspace edit',baseCurrency:'USD'},secondCookie);assert.equal(r.response.status,403,'Member role must not change workspace settings');
