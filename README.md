@@ -1,71 +1,130 @@
 # LedgerLens
 
-Local-first invoice tracking and bank-CSV payment reconciliation for freelancers and small businesses.
+LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation application for freelancers and small businesses. The product UI is served by the same Node.js application as its API; financial records are stored in PostgreSQL, not browser local storage.
 
-**Live preview:** https://ledgerlens-asset.onrender.com  
-**Source:** https://github.com/fatimaaktar01760009289-commits/LedgerLens-Asset
+**Source:** https://github.com/fatimaaktar01760009289-commits/LedgerLens-Asset  
+**Current public preview URL:** https://ledgerlens-asset.onrender.com
 
-## Current product scope
+> Deployment note: the existing Render preview service is a Static Site. It can display the cinematic WebGL workspace scene, but it cannot run the Express API or PostgreSQL-backed sign-in. The full-stack app must be deployed from the Dockerfile with PostgreSQL before the account and records workflows work online. No temporary 30-day database is presented as production storage.
 
-- Create, edit, and delete invoices.
-- Import invoice records from CSV.
-- Import bank transactions from CSV.
-- Review suggested invoice/payment matches and confirm them manually.
-- Track paid, partially paid, unpaid, and overdue balances.
-- Export invoice and transaction CSV files.
-- Export and restore a JSON backup.
-- Store business name and currency preferences locally in the browser.
+## Application capabilities
 
-## Important limitations
+- Owner registration, sign-in, sign-out, PostgreSQL-backed sessions and organization/workspace switching.
+- Organization-scoped customers, invoices, bank transactions and payments.
+- Create, edit, issue, void and delete invoices. An invoice with payment history cannot be hard-deleted.
+- Partial manual payments and bank-transaction-linked partial reconciliation.
+- CSV import for invoices and bank transactions, with duplicate transaction fingerprints and row-level rejection reporting.
+- Suggested invoice/transaction matches that require human confirmation.
+- Paid, partial, unpaid, overdue and void states; outstanding/received/invoiced summaries.
+- Invoice CSV export, transaction CSV export, organization-scoped JSON backup and validated restore.
+- Role-gated workspace settings, JSON backup/restore and audit trail (OWNER/ADMIN).
+- A GPU-rendered WebGL torus with pointer-responsive CSS 3D depth, orbital motion, and reduced-motion support. Scene values remain placeholders until an authenticated workspace has loaded; no sample revenue or customers are shown.
 
-This is a single-browser, local-first application. It currently has no user accounts, server-side database, cloud synchronization, multi-user collaboration, live bank connection, payment processing, automated accounting/tax calculation, or guaranteed matching accuracy. Data is stored in the browser's local storage and can be lost if browser storage is cleared. Export backups regularly.
+LedgerLens does not connect directly to bank accounts, initiate transfers, process card payments, send invoices by email, calculate taxes, or guarantee matching accuracy. Users must verify imported statements and every suggested match.
 
-A public static preview is provided for evaluation. Do not use it as the sole record system for critical financial data. Use copies or synthetic data for evaluation and verify every imported record and suggested match against the original source.
+## Run locally with Docker
 
-## Run locally
+Requirements: Docker Engine and Docker Compose v2.
 
-Open `index.html` in a modern browser, or serve this directory with any static HTTP server. No build step or package installation is required.
-
-## CSV import columns
-
-Invoice CSV requires an invoice number, customer, and total amount. Optional columns include issue date, due date, and notes. Accepted header variations are implemented in the importer.
-
-Bank CSV requires amount. Optional columns include date, description, and reference. Positive amounts are treated as incoming funds; negative amounts are not suggested as invoice payments.
-
-## Privacy and security
-
-The app is designed to process records in the browser and does not intentionally transmit invoice or transaction records to a LedgerLens backend. This has not yet been independently verified by a third-party security audit. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
-
-## Development checks
-
-Run:
+1. Copy .env.example to .env.
+2. Set POSTGRES_PASSWORD to a long random URL-safe value (hex is suitable), and SESSION_SECRET to at least 32 random bytes.
+3. Keep APP_ORIGIN=http://localhost:3000, NODE_ENV=development, and COOKIE_SECURE=false for local HTTP.
+4. Run:
 
 ```bash
-node tests/smoke.cjs
+docker compose up --build -d
+docker compose ps
 ```
 
-The smoke tests check static JavaScript syntax and a set of core source-level invariants. They are not a substitute for browser end-to-end, accessibility, penetration, or accounting validation.
+5. Open http://localhost:3000 and register the first owner account. Confirm the API/database health at http://localhost:3000/healthz.
 
-## Asset-sale status
+The container runs the checked-in Prisma migrations before starting the API. PostgreSQL data is stored in the named Docker volume ledgerlens_db.
 
-This repository is a software asset under development, not an established operating business. No customer count, revenue, profitability, or market traction is claimed. The product name has not been trademark-cleared. Third-party ownership and license provenance must be reviewed before any exclusive IP assignment. See [SELLER-READINESS.md](SELLER-READINESS.md).
+## Production HTTPS deployment
 
-## License / evaluation
+Use a buyer-owned server with Docker, a DNS name pointing to it, inbound TCP ports 80/443, and persistent storage. Edit .env:
 
-All rights reserved unless a separate written agreement signed by the rights holder states otherwise. A buyer must independently verify ownership, third-party license obligations, and the exact assets included in any proposed transaction. This repository does not itself transfer intellectual-property ownership.
+```dotenv
+NODE_ENV=production
+POSTGRES_PASSWORD=<long-random-URL-safe-secret>
+SESSION_SECRET=<at-least-32-random-bytes>
+DOMAIN=ledgerlens.example.com
+APP_ORIGIN=https://ledgerlens.example.com
+COOKIE_SECURE=true
+APP_PORT=3000
+```
 
+Then start the stack with the Caddy HTTPS profile:
 
-## Full-stack self-hosted backend (active development)
+```bash
+docker compose --profile https up --build -d
+docker compose ps
+```
 
-The repository now includes a Node.js/Express API, PostgreSQL/Prisma data model, session authentication, organization-scoped records, invoice/payment/reconciliation endpoints, CSV transaction import, reports, CSV export, audit events, and Docker Compose configuration.
+Caddy obtains and renews TLS certificates for the configured domain and proxies traffic to the app. Do not expose PostgreSQL publicly. Do not run production with COOKIE_SECURE=false, weak secrets, or the default example values. Use a host firewall, restrict SSH, update the OS/Docker regularly, monitor disk/database capacity, and maintain off-host encrypted backups.
 
-### Local backend setup
+## Encrypted PostgreSQL backup and restore
 
-1. Copy `.env.example` to `.env` and set a strong `SESSION_SECRET`.
-2. Set `POSTGRES_PASSWORD` and `APP_ORIGIN` in the same `.env` file.
-3. Run `docker compose up --build`.
-4. The API health endpoint is `/healthz`; API routes are under `/api`.
+Create a passphrase file outside the repository and restrict it to the deployment operator (for example, mode 0600). Set BACKUP_PASSPHRASE_FILE and optionally BACKUP_DIR in the shell before running:
 
-For local development outside Docker, install Node.js 22+, PostgreSQL 17+, run `npm install`, `npx prisma generate`, `npx prisma db push`, then `npm run dev`.
+```bash
+export BACKUP_PASSPHRASE_FILE=/secure/path/ledgerlens-backup-passphrase.txt
+export BACKUP_DIR=/secure/backups
+bash scripts/backup.sh
+```
 
-**Status disclosure:** This backend is under active development. The existing static browser interface has not yet been integrated with these APIs. Do not use this build with real financial records until automated integration tests, backup restore, authorization review, deployment verification, and an independent security review have been completed. The Docker bootstrap currently synchronizes the Prisma schema on startup; a reviewed, versioned migration workflow is required before production release.
+Restore is destructive and requires an explicit environment confirmation after taking a current backup:
+
+```bash
+export BACKUP_PASSPHRASE_FILE=/secure/path/ledgerlens-backup-passphrase.txt
+RESTORE_CONFIRM=YES bash scripts/restore.sh /secure/backups/ledgerlens-postgres-YYYYMMDDTHHMMSSZ.dump.enc
+```
+
+Test restore into a separate staging database before relying on a backup for disaster recovery. Keep passphrases separate from backup files. The in-app JSON restore replaces records only in the selected workspace and does not replace PostgreSQL users, session rows or audit history; full disaster recovery uses the encrypted PostgreSQL backup.
+
+## Development and test commands
+
+```bash
+npm install
+npx prisma generate
+npm run typecheck
+npm run build
+npx prisma migrate deploy
+npm test
+```
+
+The GitHub Actions workflow runs TypeScript checks, build, migrations and PostgreSQL-backed HTTP integration tests. A passing pipeline is necessary but not a substitute for production staging, browser-device testing, security review, load testing, accounting validation or a recovery drill.
+
+## Data model and API
+
+Core entities: User, Organization, Membership, Customer, Invoice, BankTransaction, Payment and AuditLog.
+
+Important routes:
+- POST /api/auth/register, POST /api/auth/login, POST /api/auth/logout, GET /api/me
+- GET/POST /api/customers
+- GET/POST/PATCH/DELETE /api/invoices
+- POST /api/invoices/:id/payments
+- GET/POST /api/transactions, POST /api/import/transactions
+- POST /api/reconcile/:transactionId/:invoiceId
+- GET /api/reports/summary, GET /api/export/invoices.csv
+- GET /api/backup, POST /api/backup/restore, GET /api/audit
+- GET /healthz
+
+All authenticated data reads and writes are scoped to the active organization. Origin checks protect browser write requests; sessions use PostgreSQL and HTTP-only SameSite cookies. The first registration creates the first workspace OWNER. Additional membership administration and invitations should be added before offering broad team onboarding.
+
+## Current release limitations and buyer diligence
+
+This repository is not yet independently security-audited or certified. It does not currently implement MFA, self-service password reset, email verification, invitations, an immutable append-only audit store, invoice PDF generation, scheduled recurring invoices, tax rules, direct bank feeds, payment processing, or accounting-standard general-ledger reporting. The app is a focused invoice/payment reconciliation tool, not a substitute for a regulated accounting system.
+
+Before a commercial production rollout, complete:
+- A real staging deployment with persistent PostgreSQL, HTTPS, backups and a successful restore drill.
+- Browser/device, accessibility, performance, concurrency and accounting edge-case testing.
+- Independent penetration/security review, threat model and incident-response procedure.
+- Privacy/retention review, data-processing terms and operational monitoring.
+- Code, dependency, design and media provenance/license review, plus trademark and seller-title checks.
+
+No customers, revenue, profit, traction, certifications or independent security approval are claimed. See SELLER-READINESS.md.
+
+## Asset-sale and rights
+
+The intended transaction is a one-time outright assignment of seller-owned transferable intellectual-property rights, not a recurring subscription. A buyer must verify ownership and the exact assets included. Third-party dependencies remain subject to their own licenses; seller GitHub, Render, email and other personal accounts are excluded and the buyer should deploy using buyer-owned accounts. A repository or this README does not itself transfer title. Any sale requires a signed written agreement and appropriate legal review.
