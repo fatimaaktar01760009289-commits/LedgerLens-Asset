@@ -14,11 +14,15 @@ async function get(path,options={}){
  const home=await get('/');
  assert.equal(home.status,200,'Application page should return HTTP 200');
  const html=await home.text();
- for(const token of ['id="scene3d"','id="authGate"','id="loginForm"','id="registerForm"','initWebGL','/api/invoices','prefers-reduced-motion']){
+ for(const token of ['id="scene3d"','id="authGate"','id="loginForm"','id="registerForm"','src="/app.js"']){
   assert.ok(html.includes(token),'Application page missing '+token);
  }
  assert.ok(!html.includes('localStorage'),'Financial UI must not claim browser local storage as its database');
- console.log('PASS: authenticated app shell and interactive WebGL scene are served');
+ const appScript=await get('/app.js');
+ assert.equal(appScript.status,200,'Same-origin application script should be served');
+ const js=await appScript.text();
+ for(const token of ['initWebGL','/api/invoices','prefers-reduced-motion','/api/customers','/api/org/members'])assert.ok(js.includes(token),'External app script missing '+token);
+ console.log('PASS: authenticated app shell, customer/team workflows and interactive WebGL scene are served');
  let r=await get('/api/me');
  assert.equal(r.status,401,'Session-protected profile endpoint must reject anonymous requests');
  r=await get('/api/invoices');
