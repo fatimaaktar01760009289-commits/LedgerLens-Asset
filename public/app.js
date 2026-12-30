@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[],teamInvites:[],inviteToken:null,inviteInfo:null};
+const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[],teamInvites:[],inviteToken:null,inviteInfo:null,pendingInviteOrganizationId:null};
 const today=()=>new Date().toISOString().slice(0,10);
 const money=(n,currency=state.workspace?.baseCurrency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(Number(n)||0);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -70,7 +70,13 @@ function renderAudit(rows){
 async function refresh(){await loadWorkspace()}
 $('loginForm').onsubmit=async e=>{
  e.preventDefault();const b=$('loginForm').querySelector('button[type=submit]');b.disabled=true;authMessage('Signing in…');
- try{await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:$('loginEmail').value.trim(),password:$('loginPassword').value})});await loadWorkspace()}
+ try{
+  const loginPayload={email:$('loginEmail').value.trim(),password:$('loginPassword').value};
+  if(state.pendingInviteOrganizationId)loginPayload.organizationId=state.pendingInviteOrganizationId;
+  await api('/api/auth/login',{method:'POST',body:JSON.stringify(loginPayload)});
+  state.pendingInviteOrganizationId=null;
+  await loadWorkspace()
+ }
  catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
 };
 $('registerForm').onsubmit=async e=>{
@@ -79,7 +85,7 @@ $('registerForm').onsubmit=async e=>{
   if(state.inviteToken){
    authMessage('Accepting secure workspace invitation…');
    const accepted=await api('/api/invites/accept',{method:'POST',body:JSON.stringify({token:state.inviteToken,name:$('registerName').value.trim()||undefined,password:$('registerPassword').value})});
-   state.inviteToken=null;state.inviteInfo=null;history.replaceState({},'',window.location.pathname);
+   state.inviteToken=null;state.inviteInfo=null;state.pendingInviteOrganizationId=accepted.authenticated?null:accepted.workspace.id;history.replaceState({},'',window.location.pathname);
    $('showLogin').hidden=false;$('showRegister').hidden=false;
    if(accepted.authenticated){
     await loadWorkspace();
