@@ -21,7 +21,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
       DATABASE_URL: postgresql://ledgerlens:${POSTGRES_PASSWORD}@db:5432/ledgerlens
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
