@@ -6,7 +6,7 @@ LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation
 **Full-stack live preview:** https://ledgerlens-fullstack-preview.onrender.com  
 **Earlier static preview:** https://ledgerlens-asset.onrender.com
 
-> Preview status: the Docker-based full-stack preview is live on Render Free in Singapore with private PostgreSQL 17. The database expires on **29 January 2027** and the free web service may sleep when idle. This disposable preview is for short-term review only; do not store real customer financial data here or treat it as production hosting. The earlier static preview remains a separate service. No paid resource was created.
+> Preview status: the Docker-based full-stack preview is live on Render Free in Singapore with private PostgreSQL 17. The database expires on **29 January 2027** and the free web service may sleep when idle. This disposable preview is for short-term review only; do not store real customer financial data here or treat it as production hosting. The earlier static preview remains a separate service. The disposable full-stack preview auto-deploys main-branch commits; GitHub source/production checks run independently, and this preview policy is not a substitute for buyer-controlled production release approval. No paid resource was created.
 
 ## Application capabilities
 
