@@ -264,7 +264,7 @@ $('invoiceForm').onsubmit=async e=>{
  e.preventDefault();const b=$('invoiceForm').querySelector('button[type=submit]');b.disabled=true;
  try{
   const id=$('editId').value,customer=await ensureCustomer($('customer').value);
-  const item={number:$('invNo').value.trim(),customerId:customer.id,issueDate:$('issueDate').value,dueDate:$('dueDate').value||null,total:Math.round(Number($('total').value)*100)/100,currency:state.workspace.baseCurrency||'USD',notes:$('notes').value.trim(),status:'DRAFT'};
+  const item={number:$('invNo').value.trim(),customerId:customer.id,issueDate:$('issueDate').value,dueDate:$('dueDate').value||null,total:Math.round(Number($('total').value)*100)/100,currency:state.workspace.baseCurrency||'USD',notes:$('notes').value.trim(),status:id?undefined:'SENT'};
   if(!item.number||!Number.isFinite(item.total)||item.total<=0)throw new Error('Enter a valid invoice number and positive amount.');
   if(id)await api('/api/invoices/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(item)});
   else await api('/api/invoices',{method:'POST',body:JSON.stringify(item)});
@@ -285,6 +285,10 @@ function txRows(){
 function bindTables(){
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openModal(state.invoices.find(i=>i.id===b.dataset.edit)));
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this invoice? Invoices with recorded payments cannot be deleted.'))return;try{await api('/api/invoices/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
+ document.querySelectorAll('[data-void]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('Void this invoice? Its payment history will remain in the audit record and it will no longer accept payments.'))return;
+  try{await api('/api/invoices/'+encodeURIComponent(b.dataset.void),{method:'PATCH',body:JSON.stringify({status:'VOID'})});await refresh()}catch(e){alert(e.message)}
+ });
  document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{
   const invoice=state.invoices.find(i=>i.id===b.dataset.pay);if(!invoice)return;
   const raw=prompt('Payment amount ('+(state.workspace.baseCurrency||'USD')+'). Outstanding: '+money(balance(invoice)));
