@@ -259,7 +259,7 @@ app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
   for (let i=0;i<records.length;i++) {
     const r=records[i]!;
     const get=(...keys:string[])=>{const key=Object.keys(r).find(k=>keys.includes(k.toLowerCase().replace(/[ _-]/g,"")));return key ? csvCell(r[key]) : "";};
-    const date=get("date","transactiondate"), description=get("description","details","memo"), rawAmount=get("amount","value").replace(/[$,]/g,""), ref=get("reference","ref","transactionid"), currency=(get("currency")||"USD").toUpperCase();
+    const date=get("date","transactiondate"), description=get("description","details","memo","narrative","payee"), rawAmount=get("amount","value","credit","deposit").replace(/[$,]/g,""), ref=get("reference","ref","transactionid"), currency=(get("currency")||"USD").toUpperCase();
     const n=Number(rawAmount), d=new Date(date);
     if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0 || Math.abs(n*100-Math.round(n*100))>0.0000001 || !/^[A-Z]{3}$/.test(currency)) { rejected.push({row:i+2,reason:"Invalid date, description, amount or ISO currency"}); continue; }
     const fp=fingerprint(d.toISOString().slice(0,10),description,String(n),ref,currency);
@@ -307,9 +307,9 @@ app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
   res.json({...summary,invoiceCount:invoices.length});
 }));
 app.get("/api/export/invoices.csv",auth,asyncRoute(async(req,res)=>{
-  const rows=await prisma.invoice.findMany({where:{organizationId:org(req)},include:{payments:true,customer:true}});
+  const rows=await prisma.invoice.findMany({where:{organizationId:org(req)},include:{payments:true,customer:true,lineItems:true}});
   const esc=(v:unknown)=>'"'+String(v??"").replace(/"/g,'""')+'"';
-  const csv=[["number","customer","issue_date","due_date","currency","total","paid","balance","status"].join(","),...rows.map(i=>[i.number,i.customer?.name,i.issueDate.toISOString(),i.dueDate?.toISOString(),i.currency,i.total,i.payments.reduce((s,p)=>s+Number(p.amount),0),Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)),i.status].map(esc).join(","))].join("\r\n");
+  const csv=[["number","customer","issue_date","due_date","currency","total","paid","balance","status","line_items"].join(","),...rows.map(i=>[i.number,i.customer?.name,i.issueDate.toISOString(),i.dueDate?.toISOString(),i.currency,i.total,i.payments.reduce((s,p)=>s+Number(p.amount),0),Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)),i.status,JSON.stringify(i.lineItems.map(line=>({description:line.description,quantity:String(line.quantity),unitPrice:String(line.unitPrice),lineTotal:String(line.lineTotal)})))].map(esc).join(","))].join("\r\n");
   await audit(req,"EXPORT","Invoice",undefined,{format:"csv"});res.type("text/csv").attachment("ledgerlens-invoices.csv").send(csv);
 }));
 app.get("/api/backup",auth,adminOnly,asyncRoute(async(req,res)=>{
