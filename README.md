@@ -65,7 +65,7 @@ Caddy obtains and renews TLS certificates for the configured domain and proxies 
 
 ## Encrypted PostgreSQL backup and restore
 
-Create a passphrase file outside the repository and restrict it to the deployment operator (for example, mode 0600). Set BACKUP_PASSPHRASE_FILE and optionally BACKUP_DIR in the shell before running:
+Install GnuPG on the host. Create a strong passphrase file outside the repository and restrict it to the deployment operator (for example, mode 0600). The scripts use OpenPGP AES-256 authenticated encryption so corruption or tampering is detected at decryption. Set BACKUP_PASSPHRASE_FILE and optionally BACKUP_DIR in the shell before running:
 
 ```bash
 export BACKUP_PASSPHRASE_FILE=/secure/path/ledgerlens-backup-passphrase.txt
@@ -77,7 +77,7 @@ Restore is destructive and requires an explicit environment confirmation after t
 
 ```bash
 export BACKUP_PASSPHRASE_FILE=/secure/path/ledgerlens-backup-passphrase.txt
-RESTORE_CONFIRM=YES bash scripts/restore.sh /secure/backups/ledgerlens-postgres-YYYYMMDDTHHMMSSZ.dump.enc
+RESTORE_CONFIRM=YES bash scripts/restore.sh /secure/backups/ledgerlens-postgres-YYYYMMDDTHHMMSSZ.dump.gpg
 ```
 
 Test restore into a separate staging database before relying on a backup for disaster recovery. Keep passphrases separate from backup files. The in-app JSON restore replaces records only in the selected workspace and does not replace PostgreSQL users, session rows or audit history; full disaster recovery uses the encrypted PostgreSQL backup.
