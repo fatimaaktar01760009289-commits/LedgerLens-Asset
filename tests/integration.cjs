@@ -61,6 +61,23 @@ async function register(email){
   const restoredCustomerId=r.data[0].customerId;
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
+  r=await request('/api/invoices','POST',{number:'LL-RACE-001',customerId:restoredCustomerId,issueDate:'2026-12-07',dueDate:'2027-01-15',total:100,lineItems:[{description:'Concurrency test',quantity:1,unitPrice:100}],currency:'USD',status:'SENT'});
+  assert.equal(r.response.status,201,JSON.stringify(r.data));const raceInvoiceId=r.data.id;
+  r=await request('/api/transactions','POST',{date:'2026-12-07',description:'Concurrent transfer A',amount:80,currency:'USD',externalRef:'RACE-A'});assert.equal(r.response.status,201);const raceTxA=r.data.id;
+  r=await request('/api/transactions','POST',{date:'2026-12-07',description:'Concurrent transfer B',amount:80,currency:'USD',externalRef:'RACE-B'});assert.equal(r.response.status,201);const raceTxB=r.data.id;
+  const raceResults=await Promise.all([
+    request('/api/reconcile/'+raceTxA+'/'+raceInvoiceId,'POST',{amount:70}),
+    request('/api/reconcile/'+raceTxB+'/'+raceInvoiceId,'POST',{amount:70})
+  ]);
+  const raceStatuses=raceResults.map(x=>x.response.status);
+  assert.equal(raceStatuses.filter(x=>x===201).length,1,'Only one concurrent payment may succeed');
+  assert.ok(raceStatuses.filter(x=>x!==201).every(x=>x===400||x===409),'Losing concurrent payment must be rejected cleanly');
+  r=await request('/api/invoices');assert.equal(r.response.status,200);
+  const raceInvoice=r.data.find(x=>x.id===raceInvoiceId);assert.ok(raceInvoice);
+  assert.ok(Number(raceInvoice.paid)<=100.001,'Concurrent reconciliation must not overpay the invoice');
+  assert.equal(Number(raceInvoice.paid),70,'Exactly one 70-unit payment should be recorded');
+  r=await request('/api/audit');assert.equal(r.response.status,200);
+  assert.ok(r.data.filter(x=>x.action==='PAYMENT_APPLIED').length>=4,'Each successful payment should have an audit event');
   r=await request('/api/customers/'+restoredCustomerId,'DELETE');assert.equal(r.response.status,409,'Customer with linked invoices must not be deleted');
   r=await request('/api/org/members');assert.equal(r.response.status,200);assert.ok(r.data.some(m=>m.userId===firstUserId&&m.role==='OWNER'));
   const secondEmail='second-'+Date.now()+'@example.test';
