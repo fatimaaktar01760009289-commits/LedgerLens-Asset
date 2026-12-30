@@ -4,7 +4,7 @@ Last reviewed: 30 December 2026. LedgerLens is a pre-release self-hosted financi
 
 ## Current protections
 
-Bcrypt password hashing with a 12-character minimum, PostgreSQL-backed sessions, session regeneration on authentication, HTTP-only SameSite cookies, production Secure cookies, same-origin Origin validation with required Origin for unsafe methods, Helmet security headers, same-origin-only external-script CSP, Zod request validation, escaped UI output, organization-scoped data, allowlisted bank-import provenance (no arbitrary raw CSV row retention), role-gated privileged actions, financial invariants, checksummed SQL migrations and GnuPG authenticated AES-256 backups are implemented. These are code-level protections, not a security certification.
+Bcrypt password hashing with a 12-character minimum, PostgreSQL-backed sessions, session regeneration on authentication, HTTP-only SameSite cookies, production Secure cookies, same-origin Origin validation with required Origin for unsafe methods, Helmet security headers, same-origin-only external-script CSP, Zod request validation, escaped UI output, organization-scoped data, allowlisted bank-import provenance (no arbitrary raw CSV row retention; legacy rawData redaction migration), role-gated privileged actions, financial invariants, checksummed SQL migrations and GnuPG authenticated AES-256 backups are implemented. These are code-level protections, not a security certification.
 
 ## Safe use
 
