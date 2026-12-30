@@ -201,6 +201,18 @@ async function register(email){
   r=await request('/api/auth/login','POST',{email:thirdEmail,password:'new-invite-password-12345'},'');assert.equal(r.response.status,200);assert.equal(r.data.organizationId,firstWorkspaceId,'Invitee login should select their invited workspace');
   const thirdCookie=r.response.headers.get('set-cookie').split(';')[0];
   r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.user.email,thirdEmail);
+
+  const multiEmail='multi-workspace-'+Date.now()+'@example.test';
+  const multiCookie=await register(multiEmail);
+  r=await request('/api/me','GET',undefined,multiCookie);assert.equal(r.response.status,200);const originalOtherWorkspaceId=r.data.workspace.id;
+  assert.notEqual(originalOtherWorkspaceId,firstWorkspaceId);
+  r=await request('/api/org/invites','POST',{email:multiEmail,role:'MEMBER'});assert.equal(r.response.status,201);
+  const multiToken=new URL(r.data.inviteUrl).searchParams.get('invite');
+  r=await request('/api/invites/accept','POST',{token:multiToken,password:'correct-horse-battery-staple'},cookie);assert.equal(r.response.status,201);assert.equal(r.data.authenticated,false);
+  r=await request('/api/me','GET',undefined,cookie);assert.equal(r.response.status,200);assert.equal(r.data.user.id,firstUserId,'Owner session must remain unchanged after another user joins');
+  r=await request('/api/auth/login','POST',{email:multiEmail,password:'correct-horse-battery-staple',organizationId:firstWorkspaceId},'');assert.equal(r.response.status,200);assert.equal(r.data.organizationId,firstWorkspaceId,'Login must support selecting the workspace reached through an invite');
+  const invitedWorkspaceCookie=r.response.headers.get('set-cookie').split(';')[0];
+  r=await request('/api/me','GET',undefined,invitedWorkspaceCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);
   const incognitoEmail='incognito-member-'+Date.now()+'@example.test';
   r=await request('/api/org/invites','POST',{email:incognitoEmail,role:'MEMBER'});assert.equal(r.response.status,201);
   const incognitoInviteToken=new URL(r.data.inviteUrl).searchParams.get('invite');
