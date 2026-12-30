@@ -1,6 +1,8 @@
 const assert=require('node:assert/strict');
 const {spawn}=require('node:child_process');
 const {once}=require('node:events');
+const {Pool}=require('pg');
+const dbPool=new Pool({connectionString:process.env.DATABASE_URL});
 const port=Number(process.env.PORT||3321);
 const origin='http://127.0.0.1:'+port;
 const db=process.env.DATABASE_URL;
@@ -31,6 +33,7 @@ async function register(email){
   cookie=await register(email);
   let r=await request('/api/me');assert.equal(r.response.status,200);assert.equal(r.data.user.email,email);
   r=await request('/api/customers','POST',{name:'Northwind Ltd'});assert.equal(r.response.status,201);const customerId=r.data.id;
+  r=await request('/api/invoices','POST',{number:'LL-INVALID-LINES',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,lineItems:[{description:'Wrong sum',quantity:1,unitPrice:100}],currency:'USD',status:'SENT'});assert.equal(r.response.status,400,'Invoice lines must sum to the invoice total');
   r=await request('/api/invoices','POST',{number:'LL-TEST-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}],currency:'USD',notes:'CI integration invoice',status:'SENT'});
   assert.equal(r.response.status,201,JSON.stringify(r.data));const invoiceId=r.data.id;assert.equal(r.data.lineItems.length,2,'Invoice should persist itemized lines');
   r=await request('/api/transactions','POST',{date:'2026-12-02',description:'Wrong currency payment',amount:1,currency:'EUR',externalRef:'WRONG-001'});assert.equal(r.response.status,201);const wrongCurrencyTx=r.data.id;
@@ -54,6 +57,11 @@ async function register(email){
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');assert.equal(r.data[0].lineItems.length,2,'Restore must preserve invoice line items');
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
+  await dbPool.query('UPDATE "Membership" SET "role"=$1::"MembershipRole" WHERE "userId"=(SELECT "id" FROM "User" WHERE "email"=$2)',['MEMBER',email]);
+  r=await request('/api/audit');assert.equal(r.response.status,403,'Member role must not read admin audit data');
+  r=await request('/api/backup');assert.equal(r.response.status,403,'Member role must not export workspace backup');
+  r=await request('/api/org','PATCH',{name:'Unauthorized workspace edit',baseCurrency:'USD'});assert.equal(r.response.status,403,'Member role must not change workspace settings');
+
   r=await request('/api/customers','POST',{name:'Blocked cross-origin'},cookie,'https://attacker.invalid');assert.equal(r.response.status,403,'Cross-origin write must be blocked');
   const secondCookie=await register('second-'+Date.now()+'@example.test');
   const other=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(other.response.status,200);assert.equal(other.data.length,0,'Workspace data must be isolated by organization');
@@ -61,5 +69,5 @@ async function register(email){
   const unauthorized=await request('/api/invoices','GET',undefined,cookie);assert.equal(unauthorized.response.status,401);
   console.log('LedgerLens API integration tests passed: auth, tenant isolation, invoices, partial payments, duplicates, reconciliation, overpayment guard, CSV import, reports, export, backup/restore, audit, CSRF origin guard.');
  }catch(error){console.error(error);process.exitCode=1}
- finally{child.kill('SIGTERM');await new Promise(resolve=>{child.once('exit',resolve);setTimeout(resolve,3000)})}
+ finally{await dbPool.end();child.kill('SIGTERM');await new Promise(resolve=>{child.once('exit',resolve);setTimeout(resolve,3000)})}
 })();
