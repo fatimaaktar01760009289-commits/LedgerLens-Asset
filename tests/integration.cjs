@@ -1,0 +1,61 @@
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const port=Number(process.env.PORT||3321);
+const origin='http://127.0.0.1:'+port;
+const db=process.env.DATABASE_URL;
+if(!db){console.log('Integration tests skipped: DATABASE_URL is not set.');process.exit(0)}
+const child=spawn(process.execPath,['dist/server.js'],{env:{...process.env,PORT:String(port),NODE_ENV:'test',APP_ORIGIN:origin,SESSION_SECRET:'integration-test-secret-that-is-long-enough-123456',COOKIE_SECURE:'false'},stdio:'inherit'});
+let cookie='';
+async function waitServer(){
+ for(let i=0;i<60;i++){try{const r=await fetch(origin+'/healthz');if(r.ok)return}catch{}await new Promise(r=>setTimeout(r,500))}
+ throw new Error('API server did not become healthy');
+}
+async function request(path,method='GET',body,session=cookie,originHeader=origin){
+ const headers={};if(session)headers.Cookie=session;if(originHeader)headers.Origin=originHeader;if(body!==undefined)headers['Content-Type']='application/json';
+ const response=await fetch(origin+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+ const type=response.headers.get('content-type')||'';
+ const data=type.includes('application/json')?await response.json():await response.text();
+ return {response,data};
+}
+async function register(email){
+ const result=await request('/api/auth/register','POST',{name:'Test Owner',email,password:'correct-horse-battery-staple',organizationName:'Integration Workspace'},'');
+ assert.equal(result.response.status,201,JSON.stringify(result.data));
+ const setCookie=result.response.headers.get('set-cookie');assert.ok(setCookie,'Registration must create a session cookie');
+ return setCookie.split(';')[0];
+}
+(async()=>{
+ try{
+  await waitServer();
+  const email='owner-'+Date.now()+'@example.test';
+  cookie=await register(email);
+  let r=await request('/api/me');assert.equal(r.response.status,200);assert.equal(r.data.user.email,email);
+  r=await request('/api/customers','POST',{name:'Northwind Ltd'});assert.equal(r.response.status,201);const customerId=r.data.id;
+  r=await request('/api/invoices','POST',{number:'LL-TEST-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,currency:'USD',notes:'CI integration invoice',status:'SENT'});
+  assert.equal(r.response.status,201,JSON.stringify(r.data));const invoiceId=r.data.id;
+  r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.summary.balance,225);
+  r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,201);const tx1=r.data.id;
+  r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,409,'Duplicate bank transaction must be rejected');
+  r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:60});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'PARTIALLY_MATCHED');
+  r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:40});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'MATCHED');
+  r=await request('/api/transactions','POST',{date:'2026-12-04',description:'NORTHWIND final transfer',amount:125,currency:'USD',externalRef:'PAY-002'});assert.equal(r.response.status,201);const tx2=r.data.id;
+  r=await request('/api/reconcile/'+tx2+'/'+invoiceId,'POST',{amount:125});assert.equal(r.response.status,201);assert.equal(r.data.invoice.status,'PAID');
+  r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:1,paidAt:'2026-12-05'});assert.equal(r.response.status,400,'Overpayment must be blocked');
+  const csv='date,description,amount,reference,currency\n2026-12-06,Other payment,12.50,BATCH-01,USD\n2026-12-06,Other payment,12.50,BATCH-01,USD';
+  r=await request('/api/import/transactions','POST',{csv});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.created,1);assert.equal(r.data.duplicates.length,1);
+  r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.equal(r.data.invoiceCount,1);assert.equal(Number(r.data.outstanding),0);
+  r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\/csv/);assert.match(r.data,/LL-TEST-001/);
+  r=await request('/api/backup');assert.equal(r.response.status,200);assert.equal(r.data.format,'ledgerlens-backup-v1');assert.equal(r.data.invoices.length,1);
+  r=await request('/api/backup/restore','POST',r.data);assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.restored,true);
+  r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');
+  r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
+  r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
+  r=await request('/api/customers','POST',{name:'Blocked cross-origin'},cookie,'https://attacker.invalid');assert.equal(r.response.status,403,'Cross-origin write must be blocked');
+  const secondCookie=await register('second-'+Date.now()+'@example.test');
+  const other=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(other.response.status,200);assert.equal(other.data.length,0,'Workspace data must be isolated by organization');
+  const logout=await request('/api/auth/logout','POST',{},cookie);assert.equal(logout.response.status,204);
+  const unauthorized=await request('/api/invoices','GET',undefined,cookie);assert.equal(unauthorized.response.status,401);
+  console.log('LedgerLens API integration tests passed: auth, tenant isolation, invoices, partial payments, duplicates, reconciliation, overpayment guard, CSV import, reports, export, backup/restore, audit, CSRF origin guard.');
+ }catch(error){console.error(error);process.exitCode=1}
+ finally{child.kill('SIGTERM');await new Promise(resolve=>{child.once('exit',resolve);setTimeout(resolve,3000)})}
+})();
