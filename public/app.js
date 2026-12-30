@@ -214,6 +214,7 @@ function render(){
  $('transactionTable').innerHTML=txRows();$('outstanding').innerHTML=invoiceRows(state.invoices.filter(i=>balance(i)>.005&&i.status!=='VOID'));
  renderCustomers();renderTeamMembers();renderMatches();bindTables();
 }
+function norm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
 function importCSV(kind){$('csvFile').dataset.kind=kind;$('csvFile').click()}
 $('importInv').onclick=()=>importCSV('inv');$('importTx').onclick=$('importTxQuick').onclick=()=>importCSV('tx');
 $('csvFile').onchange=async e=>{
