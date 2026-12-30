@@ -146,7 +146,7 @@ let browser;
       'session persistence after reload',
       'zero uncaught browser errors'
     ],
-    webglPixels,
+    webglPixels:webglReport.drawnPixels,
     invoiceNumber,
     customerName
   },null,2));
