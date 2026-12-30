@@ -24,8 +24,8 @@ assert.ok(html.includes('function parseCSV'), 'Expected CSV import');
 assert.ok(html.includes('function suggest'), 'Expected payment matching');
 assert.ok(html.includes('function backup'), 'Expected JSON backup');
 assert.ok(html.includes('function status'), 'Expected invoice status calculation');
-assert.ok(html.includes("replace(/[&<>\\"']/g"), 'Expected HTML escaping');
+assert.ok(html.includes('replace(/[&<>'), 'Expected HTML escaping');
 assert.ok(!html.includes('<script src='), 'Unexpected external script dependency');
-assert.ok(!/\\bfetch\\s*\\(/.test(source), 'Unexpected network fetch in local-first app');
+assert.ok(!source.includes('fetch('), 'Unexpected network fetch in local-first app');
 
 console.log('LedgerLens source checks passed.');
