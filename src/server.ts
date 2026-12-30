@@ -290,9 +290,9 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
       const sum = txPayments.reduce((total,p)=>total+Number(p.amount),0);
       await tx.bankTransaction.update({ where: { id: bankTx.id }, data: { status: sum >= Number(bankTx.amount)-0.000001 ? "MATCHED" : "PARTIALLY_MATCHED" } });
     }
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"PAYMENT_APPLIED",entityType:"Payment",entityId:payment.id,metadata:{invoiceId:invoice.id,amount:x.amount},ipAddress:req.ip}});
     return { payment, summary };
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
-  await audit(req, "PAYMENT_APPLIED", "Payment", result.payment.id, { invoiceId: routeParam(req,"id"), amount: x.amount });
   res.status(201).json(result);
 }));
 app.get("/api/transactions", auth, asyncRoute(async (req, res) => res.json(await prisma.bankTransaction.findMany({ where: { organizationId: org(req) }, include: { payments: true }, orderBy: { date: "desc" } }))));
@@ -343,9 +343,9 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     const summary=await recalcInvoice(tx,org(req),i.id);
     const txPaid=already+x.amount;
     await tx.bankTransaction.update({where:{id:t.id},data:{status:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"}});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"PAYMENT_APPLIED",entityType:"Payment",entityId:p.id,metadata:{transactionId:t.id,invoiceId:i.id,amount:x.amount},ipAddress:req.ip}});
     return {payment:p,invoice:summary,transactionStatus:txPaid>=Number(t.amount)?"MATCHED":"PARTIALLY_MATCHED"};
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
-  await audit(req,"PAYMENT_APPLIED","Payment",result.payment.id,{transactionId:routeParam(req,"transactionId"),invoiceId:routeParam(req,"invoiceId"),amount:x.amount});
   res.status(201).json(result);
 }));
 app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
