@@ -11,12 +11,12 @@ LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation
 
 - Owner registration, sign-in, sign-out, PostgreSQL-backed sessions and organization/workspace switching.
 - Organization-scoped customers, invoices, bank transactions and payments.
-- Create, edit, issue, void and delete invoices. An invoice with payment history cannot be hard-deleted.
+- Create, edit, issue and void itemized invoices with multiple description/quantity/unit-price lines and a calculated total; print or save a customer-facing invoice as PDF from the browser. An invoice with payment history cannot be hard-deleted.
 - Partial manual payments and bank-transaction-linked partial reconciliation.
 - CSV import for invoices and bank transactions, with duplicate transaction fingerprints and row-level rejection reporting.
 - Suggested invoice/transaction matches that require human confirmation.
 - Paid, partial, unpaid, overdue and void states; outstanding/received/invoiced summaries.
-- Invoice CSV export, transaction CSV export, organization-scoped JSON backup and validated restore.
+- Invoice CSV export (including line-item detail), transaction CSV export, organization-scoped JSON backup and validated restore.
 - Role-gated workspace settings, JSON backup/restore and audit trail (OWNER/ADMIN).
 - A GPU-rendered WebGL torus with pointer-responsive CSS 3D depth, orbital motion, and reduced-motion support. Scene values remain placeholders until an authenticated workspace has loaded; no sample revenue or customers are shown.
 
@@ -114,7 +114,7 @@ All authenticated data reads and writes are scoped to the active organization. O
 
 ## Current release limitations and buyer diligence
 
-This repository is not yet independently security-audited or certified. It does not currently implement MFA, self-service password reset, email verification, invitations, an immutable append-only audit store, invoice PDF generation, scheduled recurring invoices, tax rules, direct bank feeds, payment processing, or accounting-standard general-ledger reporting. The app is a focused invoice/payment reconciliation tool, not a substitute for a regulated accounting system.
+This repository is not yet independently security-audited or certified. It does not currently implement MFA, self-service password reset, email verification, invitations, an immutable append-only audit store, server-side PDF generation, scheduled recurring invoices, tax rules, direct bank feeds, payment processing, or accounting-standard general-ledger reporting. The app is a focused invoice/payment reconciliation tool, not a substitute for a regulated accounting system.
 
 Before a commercial production rollout, complete:
 - A real staging deployment with persistent PostgreSQL, HTTPS, backups and a successful restore drill.
