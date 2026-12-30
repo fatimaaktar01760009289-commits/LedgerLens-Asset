@@ -12,7 +12,7 @@ import { parse } from "csv-parse/sync";
 import crypto from "node:crypto";
 import path from "node:path";
 
-const required = ["DATABASE_URL", "SESSION_SECRET", "APP_ORIGIN"] as const;
+const required = ["DATABASE_URL", "SESSION_SECRET"] as const;
 for (const key of required) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
 if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET!.length < 32 || process.env.COOKIE_SECURE !== "true")) {
   throw new Error("Production requires SESSION_SECRET >= 32 chars and COOKIE_SECURE=true");
@@ -32,7 +32,7 @@ app.use((req,res,next) => {
   const origin = req.get("origin");
   if (origin) {
     let expected: string;
-    try { expected = new URL(process.env.APP_ORIGIN!).origin; }
+    try { expected = new URL(process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`).origin; }
     catch { res.status(500).json({error:"Server origin configuration is invalid"}); return; }
     if (origin !== expected) { res.status(403).json({error:"Cross-origin request blocked"}); return; }
   }
