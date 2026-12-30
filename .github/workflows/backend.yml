@@ -50,10 +50,18 @@ jobs:
           docker run -d --name ledgerlens-ci-db -e POSTGRES_DB=ledgerlens_docker_test -e POSTGRES_USER=ledgerlens -e POSTGRES_PASSWORD=ci-docker-password -p 5433:5432 postgres:17-alpine
           cleanup() { docker rm -f ledgerlens-ci-app ledgerlens-ci-db >/dev/null 2>&1 || true; }
           trap cleanup EXIT
-          for i in $(seq 1 45); do
-            if docker exec ledgerlens-ci-db pg_isready -U ledgerlens -d ledgerlens_docker_test >/dev/null 2>&1; then break; fi
-            sleep 1
+          ready_streak=0
+          db_ready=false
+          for i in $(seq 1 60); do
+            if docker exec ledgerlens-ci-db pg_isready -U ledgerlens -d ledgerlens_docker_test >/dev/null 2>&1; then
+              ready_streak=$((ready_streak + 1))
+              if [ "$ready_streak" -ge 2 ]; then db_ready=true; break; fi
+            else
+              ready_streak=0
+            fi
+            sleep 2
           done
+          test "$db_ready" = true
           docker exec ledgerlens-ci-db pg_isready -U ledgerlens -d ledgerlens_docker_test
           docker run -d --name ledgerlens-ci-app --add-host=host.docker.internal:host-gateway -p 3300:3000 \
             -e DATABASE_URL=postgresql://ledgerlens:ci-docker-password@host.docker.internal:5433/ledgerlens_docker_test \
