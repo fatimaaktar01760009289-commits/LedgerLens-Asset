@@ -86,6 +86,9 @@ async function register(email){
   assert.ok(r.data.includes("'=1+1"),'Transaction CSV export must neutralize spreadsheet formula injection');
   r=await request('/api/backup');assert.equal(r.response.status,200);assert.equal(r.data.format,'ledgerlens-backup-v1');assert.equal(r.data.invoices.length,1);assert.equal(r.data.invoices[0].lineItems.length,2,'Backup must include invoice line items');assert.ok(r.data.payments.some(p=>p.id===originalPaymentId&&p.reversedAt&&p.reversalReason),'Backup must preserve payment reversal history');
   r=await request('/api/backup/restore','POST',r.data);assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.restored,true);
+  const restoredPaymentRows=await dbPool.query('SELECT "reversedAt","reversedById","reversalReason" FROM "Payment" WHERE "organizationId"=$1',[firstWorkspaceId]);
+  assert.ok(restoredPaymentRows.rows.some(payment=>payment.reversedAt&&payment.reversalReason==='Correct bank allocation entered in error'),'Database must persist reversal metadata after restore: '+JSON.stringify(restoredPaymentRows.rows));
+
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');assert.equal(r.data[0].lineItems.length,2,'Restore must preserve invoice line items');
   const restoredCustomerId=r.data[0].customerId;
   const restoredReversal=r.data[0].payments.find(payment=>payment.reversedAt&&payment.reversalReason==='Correct bank allocation entered in error');
