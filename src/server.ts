@@ -329,7 +329,7 @@ app.post("/api/invites/accept",asyncRoute(async(req,res)=>{
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
   const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: { include: { transaction: { select: { id: true, externalRef: true, description: true } } } }, lineItems: true }, orderBy: { createdAt: "desc" } });
-  res.json(rows.map(i => ({ ...i, paid: i.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)) })));
+  res.json(rows.map(i => ({ ...i, paid: i.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0)) })));
 }));
 app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.parse(req.body);
@@ -529,11 +529,10 @@ app.post("/api/payments/:paymentId/reverse",auth,adminOnly,asyncRoute(async(req,
   const input=z.object({reason:z.string().trim().min(10).max(1000)}).parse(req.body);
   const result=await prisma.$transaction(async tx=>{
     const payment=await tx.payment.findFirst({
-      where:{id:paymentId,organizationId:org(req)},
+      where:{id:paymentId,organizationId:org(req),reversedAt:null},
       include:{invoice:true,transaction:true}
     });
     if(!payment)throw new Error("Payment not found");
-    if(payment.reversedAt)throw new Error("Payment has already been reversed");
     await tx.payment.update({where:{id:payment.id},data:{
       reversedAt:new Date(),reversedById:actor(req),reversalReason:input.reason
     }});
@@ -570,8 +569,8 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     if(Number(t.amount)<=0) throw new Error("Only incoming positive transactions can be reconciled");
     if(t.currency!==i.currency) throw new Error("Transaction and invoice currencies do not match");
     if(i.status==="VOID") throw new Error("Invoice unavailable");
-    const already=(await tx.payment.findMany({where:{transactionId:t.id,reversedAt:null}})).reduce((s,p)=>s+Number(p.amount),0);
-    const paid=i.payments.reduce((s,p)=>s+Number(p.amount),0);
+    const already=(await tx.payment.findMany({where:{transactionId:t.id,reversedAt:null}})).reduce((sum,p)=>sum+Number(p.amount),0);
+    const paid=i.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
     if(x.amount>Number(t.amount)-already+0.000001) throw new Error("Payment exceeds remaining transaction amount");
     if(x.amount>Number(i.total)-paid+0.000001) throw new Error("Payment exceeds invoice balance");
     const p=await tx.payment.create({data:{organizationId:org(req),invoiceId:i.id,transactionId:t.id,amount:new Prisma.Decimal(x.amount),paidAt:x.paidAt??t.date,note:x.note}});
@@ -586,7 +585,7 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
 app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
   const invoices=await prisma.invoice.findMany({
     where:{organizationId:org(req),status:{not:"VOID"}},
-    include:{payments:true}
+    include:{payments:{where:{reversedAt:null}}}
   });
   const today=new Date();
   today.setUTCHours(0,0,0,0);
@@ -600,7 +599,7 @@ app.get("/api/reports/summary",auth,asyncRoute(async(req,res)=>{
       group={currency:invoice.currency,invoiceCount:0,invoiced:0,received:0,outstanding:0,overdue:0,overdueInvoiceCount:0,aging:{current:0,days1to30:0,days31to60:0,days61to90:0,over90:0}};
       groups.set(invoice.currency,group);
     }
-    const paid=invoice.payments.reduce((sum,payment)=>sum+Number(payment.amount),0);
+    const paid=invoice.payments.filter(payment=>!payment.reversedAt).reduce((sum,payment)=>sum+Number(payment.amount),0);
     const outstanding=Math.max(0,Number(invoice.total)-paid);
     group.invoiceCount++;
     group.invoiced+=Number(invoice.total);
@@ -690,7 +689,8 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     } )).max(10000),
     payments:z.array(z.object({
       id:z.string().min(1),invoiceId:z.string().min(1),transactionId:z.string().nullable().optional(),
-      amount:z.coerce.number().positive().finite().refine(v=>Math.abs(v*100-Math.round(v*100))<0.0000001),paidAt:z.coerce.date(),note:z.string().nullable().optional()
+      amount:z.coerce.number().positive().finite().refine(v=>Math.abs(v*100-Math.round(v*100))<0.0000001),paidAt:z.coerce.date(),note:z.string().nullable().optional(),
+      reversedAt:z.coerce.date().nullable().optional(),reversedById:z.string().nullable().optional(),reversalReason:z.string().max(1000).nullable().optional()
     })).max(100000)
   }).parse(req.body);
   const customerIds=new Set(backup.customers.map(x=>x.id)), invoiceIds=new Set(backup.invoices.map(x=>x.id)), transactionIds=new Set(backup.transactions.map(x=>x.id));
@@ -713,11 +713,11 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
   for(const p of backup.payments){
     const value=Number(p.amount);
     if(!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.0000001)throw new Error("Backup contains an invalid payment amount");
-    paidTotals.set(p.invoiceId,(paidTotals.get(p.invoiceId)||0)+value);
+    if(!p.reversedAt)paidTotals.set(p.invoiceId,(paidTotals.get(p.invoiceId)||0)+value);
     if(p.transactionId){
       const transaction=transactionsById.get(p.transactionId)!,invoice=invoicesById.get(p.invoiceId)!;
       if(Number(transaction.amount)<=0||transaction.currency!==invoice.currency)throw new Error("Backup has an invalid transaction/payment currency link");
-      matchedTotals.set(p.transactionId,(matchedTotals.get(p.transactionId)||0)+value);
+      if(!p.reversedAt)matchedTotals.set(p.transactionId,(matchedTotals.get(p.transactionId)||0)+value);
     }
   }
   for(const [id,total] of paidTotals)if(total>(invoiceTotals.get(id)??0)+0.000001)throw new Error("Backup payments exceed an invoice total");
@@ -736,7 +736,11 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
       const row=await tx.invoice.create({data:{organizationId,customerId:i.customerId?customersMap.get(i.customerId):null,number:i.number,issueDate:i.issueDate,dueDate:i.dueDate??null,currency:i.currency,total:new Prisma.Decimal(i.total),notes:i.notes??null,status:i.status,lineItems:{create:rows.map(item=>({description:item.description,quantity:new Prisma.Decimal(item.quantity),unitPrice:new Prisma.Decimal(item.unitPrice),lineTotal:new Prisma.Decimal(item.lineTotal)}))}}});
       invoicesMap.set(i.id,row.id);
     }
-    for(const p of backup.payments){await tx.payment.create({data:{organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null}});}
+    for(const p of backup.payments){await tx.payment.create({data:{
+      organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,
+      amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null,
+      reversedAt:p.reversedAt??null,reversedById:p.reversedById??null,reversalReason:p.reversalReason??null
+    }});}
     for(const i of backup.invoices) await recalcInvoice(tx,organizationId,invoicesMap.get(i.id)!);
     for(const t of backup.transactions){const total=backup.payments.filter(p=>p.transactionId===t.id&&!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);await tx.bankTransaction.update({where:{id:transactionsMap.get(t.id)!},data:{status:total<=0?"UNMATCHED":total>=Number(t.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED"}});}
     return {customers:customersMap.size,invoices:invoicesMap.size,transactions:transactionsMap.size,payments:backup.payments.length};
