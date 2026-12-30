@@ -23,7 +23,7 @@ Trust boundaries:
 | Duplicate bank imports | Organization-scoped SHA-256 fingerprint unique index includes date, normalized description, amount, reference and currency | Banks may export varying descriptions/references; no fuzzy duplicate adjudication |
 | Double allocation / overpayment | Decimal money fields, cent precision checks, invoice/transaction balance checks, currency match, serializable transactions, unique constraints | Needs concurrency/race tests and accounting review |
 | Malicious or corrupt backup | Versioned schema, organization-scoped restore, ID/reference validation, financial invariant checks; PostgreSQL backup uses GnuPG symmetric AES-256 | Restore is destructive within selected workspace; off-host key management and restore drills remain operational tasks |
-| Unauthorized privileged actions | OWNER/ADMIN checks; only OWNER may grant ADMIN/remove members; membership verified on every request; tenant isolation | No email invitations or owner transfer; role-permission matrix and wider negative tests still required |
+| Unauthorized privileged actions | OWNER/ADMIN checks; only OWNER may grant ADMIN/remove members; membership verified on every request; tenant isolation | Invitation links are single-use, expiring and stored as token hashes; there is no automated email delivery or owner transfer. Role-permission matrix and wider negative tests still required |
 | Audit tampering | Application records selected actions | Audit records are not cryptographically chained or externally immutable; DB operator can alter them |
 
 ## Security verification still required
