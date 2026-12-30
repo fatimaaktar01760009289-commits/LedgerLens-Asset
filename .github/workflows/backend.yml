@@ -70,7 +70,7 @@ jobs:
           docker run -d --name ledgerlens-ci-app --add-host=host.docker.internal:host-gateway -p 3300:3000 \
             -e DATABASE_URL=postgresql://ledgerlens:ci-docker-password@host.docker.internal:5433/ledgerlens_docker_test \
             -e SESSION_SECRET=ci-production-session-secret-value-1234567890 \
-            -e APP_ORIGIN=http://127.0.0.1:3300 -e COOKIE_SECURE=false ledgerlens-ci
+            -e APP_ORIGIN=https://ledgerlens-ci.local -e COOKIE_SECURE=true ledgerlens-ci
           ready=false
           for i in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:3300/healthz >/tmp/ledgerlens-health.json; then ready=true; break; fi
