@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import bcrypt from "bcryptjs";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
-import { PrismaClient, Prisma, MembershipRole, AuditAction, InvoiceStatus } from "@prisma/client";
+import { PrismaClient, Prisma, MembershipRole, AuditAction, InvoiceStatus, TransactionStatus } from "@prisma/client";
 import { z } from "zod";
 import { parse } from "csv-parse/sync";
 import crypto from "node:crypto";
