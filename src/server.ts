@@ -10,6 +10,7 @@ import { PrismaClient, Prisma, MembershipRole, AuditAction, InvoiceStatus } from
 import { z } from "zod";
 import { parse } from "csv-parse/sync";
 import crypto from "node:crypto";
+import path from "node:path";
 
 const required = ["DATABASE_URL", "SESSION_SECRET", "APP_ORIGIN"] as const;
 for (const key of required) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
@@ -20,10 +21,25 @@ const prisma = new PrismaClient();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined });
 const PgStore = pgSession(session);
 const app = express();
+app.get("/", (_req,res) => res.sendFile(path.join(process.cwd(), "index.html")));
 app.disable("x-powered-by");
 app.set("trust proxy", process.env.NODE_ENV === "production" ? 1 : false);
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "1mb" }));
+app.use(helmet({ contentSecurityPolicy: { directives: {
+  defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"], styleSrc: ["'self'", "'unsafe-inline'"],
+  imgSrc: ["'self'", "data:"], connectSrc: ["'self'"], fontSrc: ["'self'", "data:"], objectSrc: ["'none'"],
+  frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"]
+} } }));
+app.use((req,res,next) => {
+  const origin = req.get("origin");
+  if (origin) {
+    let expected: string;
+    try { expected = new URL(process.env.APP_ORIGIN!).origin; }
+    catch { res.status(500).json({error:"Server origin configuration is invalid"}); return; }
+    if (origin !== expected) { res.status(403).json({error:"Cross-origin request blocked"}); return; }
+  }
+  next();
+});
+app.use(express.json({ limit: "25mb" }));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 app.use(session({
   name: "ledgerlens.sid",
@@ -102,10 +118,12 @@ app.post("/api/auth/login", asyncRoute(async (req, res) => {
   await new Promise<void>((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
   req.session.userId = user.id; req.session.organizationId = membership.organizationId;
   await new Promise<void>((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+  await prisma.auditLog.create({data:{organizationId:membership.organizationId,actorId:user.id,action:"LOGIN",entityType:"Session",ipAddress:req.ip}});
   res.json({ user: { id: user.id, name: user.name, email: user.email }, organizationId: membership.organizationId, role: membership.role });
 }));
 app.post("/api/auth/logout", auth, asyncRoute(async (req, res) => {
   await new Promise<void>((resolve, reject) => req.session.destroy(err => err ? reject(err) : resolve()));
+  await prisma.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"LOGOUT",entityType:"Session",ipAddress:req.ip}});
   res.clearCookie("ledgerlens.sid", { httpOnly: true, secure: process.env.COOKIE_SECURE === "true", sameSite: "lax" });
   res.status(204).end();
 }));
@@ -113,6 +131,25 @@ app.get("/api/me", auth, asyncRoute(async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: actor(req) }, select: { id: true, name: true, email: true } });
   const workspace = await prisma.organization.findUnique({ where: { id: org(req) }, select: { id: true, name: true, baseCurrency: true } });
   res.json({ user, workspace, role: role(req) });
+}));
+app.patch("/api/org", auth, adminOnly, asyncRoute(async(req,res) => {
+  const x=z.object({name:z.string().trim().min(2).max(120),baseCurrency:z.string().regex(/^[A-Z]{3}$/)}).parse(req.body);
+  const row=await prisma.organization.update({where:{id:org(req)},data:{name:x.name,baseCurrency:x.baseCurrency}});
+  await audit(req,"UPDATE","Organization",row.id,{name:x.name,baseCurrency:x.baseCurrency});
+  res.json(row);
+}));
+app.get("/api/memberships", auth, asyncRoute(async(req,res) => {
+  const rows=await prisma.membership.findMany({where:{userId:actor(req)},include:{organization:{select:{id:true,name:true,baseCurrency:true}}}});
+  res.json(rows.map(m=>({id:m.organization.id,name:m.organization.name,baseCurrency:m.organization.baseCurrency,role:m.role})));
+}));
+app.post("/api/org/switch", auth, asyncRoute(async(req,res) => {
+  const x=z.object({organizationId:z.string().min(1)}).parse(req.body);
+  const membership=await prisma.membership.findFirst({where:{userId:actor(req),organizationId:x.organizationId}});
+  if(!membership){res.status(403).json({error:"Workspace access denied"});return;}
+  req.session.organizationId=membership.organizationId;
+  await new Promise<void>((resolve,reject)=>req.session.save(err=>err?reject(err):resolve()));
+  await audit(req,"UPDATE","WorkspaceSession",membership.organizationId);
+  res.json({organizationId:membership.organizationId,role:membership.role});
 }));
 app.get("/api/customers", auth, asyncRoute(async (req, res) => res.json(await prisma.customer.findMany({ where: { organizationId: org(req) }, orderBy: { name: "asc" } }))));
 app.post("/api/customers", auth, asyncRoute(async (req, res) => {
@@ -243,6 +280,50 @@ app.get("/api/backup",auth,adminOnly,asyncRoute(async(req,res)=>{
   await audit(req,"EXPORT","Backup",undefined,{format:"json"});
   res.json({format:"ledgerlens-backup-v1",createdAt:new Date().toISOString(),workspace,customers,invoices,transactions,payments});
 }));
+app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const item=z.object({
+    id:z.string().min(1),name:z.string().min(1).max(160),email:z.string().email().nullable().optional(),
+    phone:z.string().nullable().optional(),notes:z.string().nullable().optional()
+  });
+  const backup=z.object({
+    format:z.literal("ledgerlens-backup-v1"),
+    customers:z.array(item).max(20000),
+    invoices:z.array(z.object({
+      id:z.string().min(1),customerId:z.string().nullable().optional(),number:z.string().min(1).max(80),
+      issueDate:z.coerce.date(),dueDate:z.coerce.date().nullable().optional(),currency:z.string().length(3),
+      total:z.union([z.string(),z.number()]),notes:z.string().nullable().optional(),status:z.enum(["DRAFT","SENT","PARTIAL","PAID","OVERDUE","VOID"])
+    })).max(50000),
+    transactions:z.array(z.object({
+      id:z.string().min(1),fingerprint:z.string().min(1),externalRef:z.string().nullable().optional(),
+      date:z.coerce.date(),description:z.string().min(1),amount:z.union([z.string(),z.number()]),
+      currency:z.string().length(3),rawData:z.unknown().nullable().optional()
+    })).max(100000),
+    payments:z.array(z.object({
+      id:z.string().min(1),invoiceId:z.string().min(1),transactionId:z.string().nullable().optional(),
+      amount:z.union([z.string(),z.number()]),paidAt:z.coerce.date(),note:z.string().nullable().optional()
+    })).max(100000)
+  }).parse(req.body);
+  const customerIds=new Set(backup.customers.map(x=>x.id)), invoiceIds=new Set(backup.invoices.map(x=>x.id)), transactionIds=new Set(backup.transactions.map(x=>x.id));
+  if(customerIds.size!==backup.customers.length||invoiceIds.size!==backup.invoices.length||transactionIds.size!==backup.transactions.length) throw new Error("Backup contains duplicate record IDs");
+  for(const i of backup.invoices) if(i.customerId && !customerIds.has(i.customerId)) throw new Error("Backup invoice references an unknown customer");
+  for(const p of backup.payments) if(!invoiceIds.has(p.invoiceId)||(p.transactionId&&!transactionIds.has(p.transactionId))) throw new Error("Backup payment references an unknown record");
+  const result=await prisma.$transaction(async tx=>{
+    const organizationId=org(req);
+    await tx.payment.deleteMany({where:{organizationId}});
+    await tx.invoice.deleteMany({where:{organizationId}});
+    await tx.bankTransaction.deleteMany({where:{organizationId}});
+    await tx.customer.deleteMany({where:{organizationId}});
+    const customersMap=new Map<string,string>(), invoicesMap=new Map<string,string>(), transactionsMap=new Map<string,string>();
+    for(const c of backup.customers){const row=await tx.customer.create({data:{organizationId,name:c.name,email:c.email??null,phone:c.phone??null,notes:c.notes??null}});customersMap.set(c.id,row.id);}
+    for(const t of backup.transactions){const row=await tx.bankTransaction.create({data:{organizationId,fingerprint:t.fingerprint,externalRef:t.externalRef??null,date:t.date,description:t.description,amount:new Prisma.Decimal(t.amount),currency:t.currency,rawData:t.rawData as Prisma.InputJsonValue??Prisma.JsonNull}});transactionsMap.set(t.id,row.id);}
+    for(const i of backup.invoices){const row=await tx.invoice.create({data:{organizationId,customerId:i.customerId?customersMap.get(i.customerId):null,number:i.number,issueDate:i.issueDate,dueDate:i.dueDate??null,currency:i.currency,total:new Prisma.Decimal(i.total),notes:i.notes??null,status:i.status}});invoicesMap.set(i.id,row.id);}
+    for(const p of backup.payments){await tx.payment.create({data:{organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null}});}
+    for(const i of backup.invoices) await recalcInvoice(tx,organizationId,invoicesMap.get(i.id)!);
+    return {customers:customersMap.size,invoices:invoicesMap.size,transactions:transactionsMap.size,payments:backup.payments.length};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  await audit(req,"BACKUP_RESTORED","Workspace",org(req),result as Prisma.InputJsonValue);
+  res.json({restored:true,...result});
+}));
 app.get("/api/audit",auth,adminOnly,asyncRoute(async(req,res)=>{
   const rows=await prisma.auditLog.findMany({where:{organizationId:org(req)},orderBy:{createdAt:"desc"},take:200,include:{actor:{select:{name:true,email:true}}}});
   res.json(rows);
@@ -250,6 +331,7 @@ app.get("/api/audit",auth,adminOnly,asyncRoute(async(req,res)=>{
 app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(err instanceof z.ZodError){res.status(400).json({error:"Validation failed",details:err.issues.map(i=>({path:i.path,message:i.message}))});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2002"){res.status(409).json({error:"A record with this unique value already exists"});return;}
+  if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2025"){res.status(404).json({error:"Record not found"});return;}
   const message=err instanceof Error?err.message:"Unexpected server error";
   const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace"].includes(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
