@@ -24,7 +24,7 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", process.env.NODE_ENV === "production" ? 1 : false);
 app.use(helmet({ contentSecurityPolicy: { directives: {
-  defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"], styleSrc: ["'self'", "'unsafe-inline'"],
+  defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"],
   imgSrc: ["'self'", "data:"], connectSrc: ["'self'"], fontSrc: ["'self'", "data:"], objectSrc: ["'none'"],
   frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"]
 } } }));
@@ -51,6 +51,7 @@ app.use(session({
   cookie: { httpOnly: true, secure: process.env.COOKIE_SECURE === "true", sameSite: "lax", maxAge: 8 * 60 * 60 * 1000 }
 }));
 app.get("/", (_req,res) => res.sendFile(path.join(process.cwd(), "index.html")));
+app.get("/app.js", (_req,res) => res.sendFile(path.join(process.cwd(), "public", "app.js")));
 app.use("/api", (_req,res,next) => { res.setHeader("Cache-Control","no-store"); next(); });
 declare module "express-session" { interface SessionData { userId?: string; organizationId?: string } }
 type AuthedRequest = Request & { userId: string; organizationId: string; role: MembershipRole };
