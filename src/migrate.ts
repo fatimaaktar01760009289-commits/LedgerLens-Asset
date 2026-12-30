@@ -39,6 +39,8 @@ async function run(){
       .filter(entry=>entry.isDirectory()&&!entry.name.startsWith("."))
       .map(entry=>entry.name)
       .sort();
+    const stopAfter=process.env.MIGRATION_UP_TO;
+    if(stopAfter&&!entries.includes(stopAfter))throw new Error("MIGRATION_UP_TO does not match a migration directory: "+stopAfter);
     for(const migrationName of entries){
       const sqlPath=path.join(root,migrationName,"migration.sql");
       const sql=await readFile(sqlPath,"utf8");
@@ -57,6 +59,7 @@ async function run(){
           throw new Error("Applied migration "+migrationName+" was modified. Create a new migration instead of changing an applied file.");
         }
         console.log("Already applied:",migrationName);
+        if(migrationName===stopAfter){console.log("Stopped at requested migration:",migrationName);break;}
         continue;
       }
       const migrationId=randomUUID();
@@ -73,6 +76,7 @@ async function run(){
         );
         await client.query("COMMIT");
         console.log("Applied migration:",migrationName);
+        if(migrationName===stopAfter){console.log("Stopped at requested migration:",migrationName);break;}
       }catch(error){
         await client.query("ROLLBACK");
         const message=error instanceof Error?error.message:String(error);
