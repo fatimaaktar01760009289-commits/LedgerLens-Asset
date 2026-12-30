@@ -34,6 +34,7 @@ async function register(email){
   let r=await request('/api/me');assert.equal(r.response.status,200);assert.equal(r.data.user.email,email);const firstWorkspaceId=r.data.workspace.id;const firstUserId=r.data.user.id;
   r=await request('/api/customers','POST',{name:'Northwind Ltd'});assert.equal(r.response.status,201);const customerId=r.data.id;
   r=await request('/api/customers/'+customerId,'PATCH',{email:'accounts@northwind.example.test',phone:'+15550001111'});assert.equal(r.response.status,200);assert.equal(r.data.email,'accounts@northwind.example.test');
+  r=await request('/api/customers/'+customerId,'PATCH',{name:'=1+1'});assert.equal(r.response.status,200);
   r=await request('/api/customers','POST',{name:'Temporary Contact'});assert.equal(r.response.status,201);
   r=await request('/api/customers/'+r.data.id,'DELETE');assert.equal(r.response.status,204);
   r=await request('/api/invoices','POST',{number:'LL-INVALID-LINES',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,lineItems:[{description:'Wrong sum',quantity:1,unitPrice:100}],currency:'USD',status:'SENT'});assert.equal(r.response.status,400,'Invoice lines must sum to the invoice total');
@@ -54,7 +55,7 @@ async function register(email){
   const csv='date,description,amount,reference,currency\n2026-12-06,Other payment,12.50,BATCH-01,USD\n2026-12-06,Other payment,12.50,BATCH-01,USD';
   r=await request('/api/import/transactions','POST',{csv});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.created,1);assert.equal(r.data.duplicates.length,1);
   r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.equal(r.data.invoiceCount,1);assert.equal(Number(r.data.outstanding),0);
-  r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\/csv/);assert.match(r.data,/LL-TEST-001/);
+  r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\/csv/);assert.match(r.data,/LL-TEST-001/);assert.match(r.data,/'=1\\+1/,'CSV export must neutralize spreadsheet formula injection');
   r=await request('/api/backup');assert.equal(r.response.status,200);assert.equal(r.data.format,'ledgerlens-backup-v1');assert.equal(r.data.invoices.length,1);assert.equal(r.data.invoices[0].lineItems.length,2,'Backup must include invoice line items');
   r=await request('/api/backup/restore','POST',r.data);assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.restored,true);
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');assert.equal(r.data[0].lineItems.length,2,'Restore must preserve invoice line items');
@@ -63,6 +64,8 @@ async function register(email){
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
   r=await request('/api/invoices','POST',{number:'LL-RACE-001',customerId:restoredCustomerId,issueDate:'2026-12-07',dueDate:'2027-01-15',total:100,lineItems:[{description:'Concurrency test',quantity:1,unitPrice:100}],currency:'USD',status:'SENT'});
   assert.equal(r.response.status,201,JSON.stringify(r.data));const raceInvoiceId=r.data.id;
+  r=await request('/api/invoices/'+raceInvoiceId,'PATCH',{total:90});assert.equal(r.response.status,409,'Invoice total-only update cannot diverge from its itemized lines');
+  r=await request('/api/invoices/'+raceInvoiceId,'PATCH',{lineItems:[{description:'Concurrency test',quantity:2,unitPrice:50}]});assert.equal(r.response.status,200);assert.equal(Number(r.data.total),100);
   r=await request('/api/transactions','POST',{date:'2026-12-07',description:'Concurrent transfer A',amount:80,currency:'USD',externalRef:'RACE-A'});assert.equal(r.response.status,201);const raceTxA=r.data.id;
   r=await request('/api/transactions','POST',{date:'2026-12-07',description:'Concurrent transfer B',amount:80,currency:'USD',externalRef:'RACE-B'});assert.equal(r.response.status,201);const raceTxB=r.data.id;
   const raceResults=await Promise.all([
