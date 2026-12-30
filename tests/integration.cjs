@@ -138,6 +138,9 @@ async function register(email){
   await dbPool.query('UPDATE "OrganizationInvite" SET "expiresAt"=now()-interval \'1 minute\' WHERE "id"=$1',[r.data.id]);
   r=await request('/api/invites/'+expiringToken);assert.equal(r.response.status,404,'Expired invitation links must stop working');
   r=await request('/api/invites/accept','POST',{token:expiringToken,name:'Expired User',password:'new-invite-password-12345'});assert.equal(r.response.status,404);
+  r=await request('/api/org/invites','POST',{email:expiringEmail,role:'MEMBER'});assert.equal(r.response.status,201,'Expired pending invitations should be replaceable');const refreshedInviteToken=new URL(r.data.inviteUrl).searchParams.get('invite');
+  r=await request('/api/invites/'+refreshedInviteToken);assert.equal(r.response.status,200);
+  r=await request('/api/org/invites/'+r.data.id,'DELETE');assert.equal(r.response.status,204);
   r=await request('/api/org/invites','POST',{email:'admin-invite-'+Date.now()+'@example.test',role:'ADMIN'},secondCookie);assert.equal(r.response.status,403,'Members cannot create workspace invitations');
   r=await request('/api/org/invites','POST',{email:'member-invite-'+Date.now()+'@example.test',role:'MEMBER'},secondCookie);assert.equal(r.response.status,403,'Members cannot invite new users');
   r=await request('/api/org/switch','POST',{organizationId:firstWorkspaceId},secondCookie);assert.equal(r.response.status,200);
