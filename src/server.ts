@@ -73,12 +73,23 @@ const adminOnly = (req: Request, res: Response, next: NextFunction) => {
   next();
 };
 const amount = z.coerce.number().finite().positive().max(999999999999).refine(v=>Math.abs(v*100-Math.round(v*100))<0.0000001,"Amount must have at most two decimal places");
+const lineItemInput = z.object({
+  description: z.string().trim().min(1).max(250),
+  quantity: z.coerce.number().finite().positive().max(1000000).refine(v=>Math.abs(v*1000-Math.round(v*1000))<0.0000001,"Quantity may have at most three decimal places"),
+  unitPrice: amount
+});
 const invoiceInput = z.object({
   number: z.string().trim().min(1).max(80), customerId: z.string().optional().nullable(),
   issueDate: z.coerce.date(), dueDate: z.coerce.date().optional().nullable(),
   currency: z.string().trim().regex(/^[A-Z]{3}$/).default("USD"), total: amount,
+  lineItems: z.array(lineItemInput).min(1).max(100).optional(),
   notes: z.string().max(4000).optional().nullable(), status: z.enum(["DRAFT","SENT","VOID"]).default("DRAFT")
 });
+const lineItemsTotal = (items: z.infer<typeof lineItemInput>[]) => items.reduce((sum,item)=>sum+Math.round(item.quantity*item.unitPrice*100)/100,0);
+const prismaLineItems = (items: z.infer<typeof lineItemInput>[]) => items.map(item=>({
+  description:item.description,quantity:new Prisma.Decimal(item.quantity),unitPrice:new Prisma.Decimal(item.unitPrice),
+  lineTotal:new Prisma.Decimal(Math.round(item.quantity*item.unitPrice*100)/100)
+}));
 const csvCell = (v: unknown) => String(v ?? "").replace(/[\r\n]+/g, " ").trim();
 const fingerprint = (date: string, description: string, amountValue: string, ref: string, currency: string = "USD") =>
   crypto.createHash("sha256").update([date, description.toLowerCase().trim(), amountValue, ref, currency].join("|")).digest("hex");
@@ -160,29 +171,41 @@ app.post("/api/customers", auth, asyncRoute(async (req, res) => {
   await audit(req, "CREATE", "Customer", row.id); res.status(201).json(row);
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
-  const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: true }, orderBy: { createdAt: "desc" } });
+  const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: true, lineItems: true }, orderBy: { createdAt: "desc" } });
   res.json(rows.map(i => ({ ...i, paid: i.payments.reduce((s,p)=>s+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)) })));
 }));
 app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.parse(req.body);
   if (x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
-  const row = await prisma.invoice.create({ data: { ...x, organizationId: org(req), total: new Prisma.Decimal(x.total) } });
+  const items=x.lineItems??[{description:"Services",quantity:1,unitPrice:x.total}];
+  const computedTotal=lineItemsTotal(items);
+  if(Math.abs(computedTotal-x.total)>0.005)throw new Error("Invoice line items must equal the invoice total");
+  const {lineItems:_discard,...fields}=x;
+  const row = await prisma.invoice.create({ data: { ...fields, organizationId: org(req), total: new Prisma.Decimal(x.total), lineItems:{create:prismaLineItems(items)} }, include:{customer:true,lineItems:true} });
   await audit(req, "CREATE", "Invoice", row.id); res.status(201).json(row);
 }));
 app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.partial().parse(req.body);
   const id=routeParam(req,"id");
   if (x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
-  const row=await prisma.$transaction(async tx=>{
+  const nextTotal=x.total??(x.lineItems?lineItemsTotal(x.lineItems):undefined);
+  if(x.lineItems&&x.total!==undefined&&Math.abs(lineItemsTotal(x.lineItems)-x.total)>0.005)throw new Error("Invoice line items must equal the invoice total");
+  await prisma.$transaction(async tx=>{
     const existing=await tx.invoice.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
     if(!existing)throw new Error("Invoice not found");
     const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
-    if(x.total!==undefined&&x.total+0.000001<paid)throw new Error("Invoice total cannot be reduced below recorded payments");
-    await tx.invoice.update({where:{id:existing.id},data:{...x,total:x.total===undefined?undefined:new Prisma.Decimal(x.total)}});
-    return recalcInvoice(tx,org(req),existing.id);
+    if(nextTotal!==undefined&&nextTotal+0.000001<paid)throw new Error("Invoice total cannot be reduced below recorded payments");
+    const {lineItems:_discard,...fields}=x;
+    await tx.invoice.update({where:{id:existing.id},data:{...fields,total:nextTotal===undefined?undefined:new Prisma.Decimal(nextTotal)}});
+    if(x.lineItems){
+      await tx.invoiceLineItem.deleteMany({where:{invoiceId:existing.id}});
+      await tx.invoiceLineItem.createMany({data:prismaLineItems(x.lineItems).map(item=>({...item,invoiceId:existing.id}))});
+    }
+    await recalcInvoice(tx,org(req),existing.id);
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
+  const updated=await prisma.invoice.findFirstOrThrow({where:{id,organizationId:org(req)},include:{customer:true,payments:true,lineItems:true}});
   await audit(req, "UPDATE", "Invoice", id);
-  res.json({id,...x,...row});
+  res.json(updated);
 }));
 app.delete("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const row = await prisma.invoice.findFirst({ where: { id: routeParam(req,"id"), organizationId: org(req) }, include: { payments: true } });
@@ -294,7 +317,7 @@ app.get("/api/backup",auth,adminOnly,asyncRoute(async(req,res)=>{
   const [workspace,customers,invoices,transactions,payments]=await Promise.all([
     prisma.organization.findUnique({where:{id:organizationId}}),
     prisma.customer.findMany({where:{organizationId}}),
-    prisma.invoice.findMany({where:{organizationId}}),
+    prisma.invoice.findMany({where:{organizationId},include:{lineItems:true}}),
     prisma.bankTransaction.findMany({where:{organizationId}}),
     prisma.payment.findMany({where:{organizationId}})
   ]);
@@ -312,7 +335,8 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     invoices:z.array(z.object({
       id:z.string().min(1),customerId:z.string().nullable().optional(),number:z.string().min(1).max(80),
       issueDate:z.coerce.date(),dueDate:z.coerce.date().nullable().optional(),currency:z.string().length(3),
-      total:z.coerce.number().finite().positive().max(999999999999),notes:z.string().nullable().optional(),status:z.enum(["DRAFT","SENT","PARTIAL","PAID","OVERDUE","VOID"])
+      total:z.coerce.number().finite().positive().max(999999999999),notes:z.string().nullable().optional(),status:z.enum(["DRAFT","SENT","PARTIAL","PAID","OVERDUE","VOID"]),
+      lineItems:z.array(z.object({id:z.string().optional(),description:z.string().min(1).max(250),quantity:z.coerce.number().positive().max(1000000),unitPrice:z.coerce.number().positive().max(999999999999),lineTotal:z.coerce.number().positive().max(999999999999)})).max(100).optional()
     } )).max(10000),
     transactions:z.array(z.object({
       id:z.string().min(1),fingerprint:z.string().min(1),externalRef:z.string().nullable().optional(),
@@ -354,7 +378,13 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     const customersMap=new Map<string,string>(), invoicesMap=new Map<string,string>(), transactionsMap=new Map<string,string>();
     for(const c of backup.customers){const row=await tx.customer.create({data:{organizationId,name:c.name,email:c.email??null,phone:c.phone??null,notes:c.notes??null}});customersMap.set(c.id,row.id);}
     for(const t of backup.transactions){const row=await tx.bankTransaction.create({data:{organizationId,fingerprint:t.fingerprint,externalRef:t.externalRef??null,date:t.date,description:t.description,amount:new Prisma.Decimal(t.amount),currency:t.currency,rawData:t.rawData as Prisma.InputJsonValue??Prisma.JsonNull}});transactionsMap.set(t.id,row.id);}
-    for(const i of backup.invoices){const row=await tx.invoice.create({data:{organizationId,customerId:i.customerId?customersMap.get(i.customerId):null,number:i.number,issueDate:i.issueDate,dueDate:i.dueDate??null,currency:i.currency,total:new Prisma.Decimal(i.total),notes:i.notes??null,status:i.status}});invoicesMap.set(i.id,row.id);}
+    for(const i of backup.invoices){
+      const rows=i.lineItems??[];
+      const lineSum=rows.reduce((sum,item)=>sum+Number(item.lineTotal),0);
+      if(rows.length&&Math.abs(lineSum-Number(i.total))>0.005)throw new Error("Backup invoice line items do not equal the invoice total");
+      const row=await tx.invoice.create({data:{organizationId,customerId:i.customerId?customersMap.get(i.customerId):null,number:i.number,issueDate:i.issueDate,dueDate:i.dueDate??null,currency:i.currency,total:new Prisma.Decimal(i.total),notes:i.notes??null,status:i.status,lineItems:{create:rows.map(item=>({description:item.description,quantity:new Prisma.Decimal(item.quantity),unitPrice:new Prisma.Decimal(item.unitPrice),lineTotal:new Prisma.Decimal(item.lineTotal)}))}}});
+      invoicesMap.set(i.id,row.id);
+    }
     for(const p of backup.payments){await tx.payment.create({data:{organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null}});}
     for(const i of backup.invoices) await recalcInvoice(tx,organizationId,invoicesMap.get(i.id)!);
     for(const t of backup.transactions){const total=backup.payments.filter(p=>p.transactionId===t.id).reduce((sum,p)=>sum+Number(p.amount),0);await tx.bankTransaction.update({where:{id:transactionsMap.get(t.id)!},data:{status:total<=0?"UNMATCHED":total>=Number(t.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED"}});}
