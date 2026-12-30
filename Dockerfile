@@ -15,5 +15,6 @@ COPY package*.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY prisma ./prisma
+COPY index.html ./index.html
 EXPOSE 3000
-CMD ["sh","-c","npx prisma db push && node dist/server.js"]
+CMD ["sh","-c","npx prisma migrate deploy && node dist/server.js"]
