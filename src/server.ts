@@ -623,7 +623,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(["Invoice not found","Payment not found","Transaction or invoice not found","Transaction not found in this workspace","Workspace not found"].includes(message)){
     res.status(404).json({error:message});return;
   }
-  if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"){res.status(409).json({error:message});return;}
+  if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"||message==="Voided invoices are locked; delete only if no payments remain"){res.status(409).json({error:message});return;}
   const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
 });
