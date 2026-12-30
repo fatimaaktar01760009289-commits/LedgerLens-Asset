@@ -44,6 +44,10 @@ async function register(email){
   r=await request('/api/transactions','POST',{date:'2026-12-02',description:'=1+1',amount:1,currency:'EUR',externalRef:'WRONG-001'});assert.equal(r.response.status,201);const wrongCurrencyTx=r.data.id;
   r=await request('/api/reconcile/'+wrongCurrencyTx+'/'+invoiceId,'POST',{amount:1});assert.equal(r.response.status,400,'Currency mismatch must be rejected');
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.summary.balance,225);
+  const manualPaymentId=r.data.payment.id;
+  r=await request('/api/payments/'+manualPaymentId+'/reverse','POST',{reason:'Correct manual payment entry recorded twice'});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,null);
+  r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(Number(r.data.find(i=>i.id===invoiceId).paid),0,'Reversing manual payment must restore the invoice balance');
+  r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201);assert.equal(r.data.summary.balance,225);
   r=await request('/api/invoices/'+invoiceId,'PATCH',{currency:'EUR'});assert.equal(r.response.status,409,'Invoice currency must be immutable after a payment');
   r=await request('/api/invoices/'+invoiceId,'PATCH',{total:20});assert.equal(r.response.status,409,'Invoice total cannot be lowered below existing payments');
   r=await request('/api/invoices/'+invoiceId,'PATCH',{lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}]});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.lineItems.length,2);
