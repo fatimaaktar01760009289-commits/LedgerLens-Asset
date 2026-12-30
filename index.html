@@ -408,24 +408,26 @@ $('sceneGoReconcile').onclick=()=>{if(!state.user){$('loginEmail').focus();retur
 function initWebGL(){
  const canvas=$('scene3d');if(!canvas)return;
  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,powerPreference:'low-power'});if(!gl)return;
- const vertex='attribute vec3 p; attribute float c; uniform float t; uniform float aspect; varying float v; void main(){float cy=cos(t*.28),sy=sin(t*.28),cx=cos(t*.17),sx=sin(t*.17);vec3 q=vec3(p.x*cy-p.z*sy,p.y,p.x*sy+p.z*cy);q=vec3(q.x,q.y*cx-q.z*sx,q.y*sx+q.z*cx);float z=q.z+4.2;gl_Position=vec4((q.x/z)*1.52/aspect,(q.y/z)*1.52,0.0,1.0);v=c;}';
+ const vertex='attribute vec3 p; attribute float c; uniform float t; uniform float aspect; varying float v; void main(){float cy=cos(t*.28),sy=sin(t*.28),cx=cos(t*.17),sx=sin(t*.17);vec3 q=vec3(p.x*cy-p.z*sy,p.y,p.x*sy+p.z*cy);q=vec3(q.x,q.y*cx-q.z*sx,q.y*sx+q.z*cx);float z=q.z+4.2;gl_Position=vec4((q.x/z)*1.52/aspect,(q.y/z)*1.52,q.z*.12/z,1.0);gl_PointSize=1.4+2.6*c;v=c;}';
  const fragment='precision mediump float; varying float v; void main(){gl_FragColor=vec4(mix(vec3(.27,.42,.98),vec3(.28,.91,.77),v),.42+.48*v);}';
  function makeShader(type,source){const sh=gl.createShader(type);gl.shaderSource(sh,source);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));return sh}
  let program;
  try{program=gl.createProgram();gl.attachShader(program,makeShader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,makeShader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program))}
  catch{return}
- const segments=112,tube=18,R=1.14,r=.075,coords=[],shades=[];
+ const segments=112,tube=18,R=1.14,r=.075,coords=[],shades=[],pointCoords=[],pointShades=[];
  const verts=[];
  for(let i=0;i<segments;i++)for(let j=0;j<tube;j++){
   const u=i/segments*Math.PI*2,v=j/tube*Math.PI*2;
   const x=(R+r*Math.cos(v))*Math.cos(u),y=(R+r*Math.cos(v))*Math.sin(u),z=r*Math.sin(v);
-  verts.push([x,y,z,.5+.5*Math.sin(u*2)]);
+  const tint=.5+.5*Math.sin(u*2);verts.push([x,y,z,tint]);pointCoords.push(x,y,z);pointShades.push(tint);
  }
  for(let i=0;i<segments;i++)for(let j=0;j<tube;j++){
   const a=verts[i*tube+j],b=verts[i*tube+(j+1)%tube],c=verts[((i+1)%segments)*tube+j];
   coords.push(...a.slice(0,3),...b.slice(0,3),...a.slice(0,3),...c.slice(0,3));
   shades.push(a[3],b[3],a[3],c[3]);
  }
+ const pPoint=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pPoint);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pointCoords),gl.STATIC_DRAW);
+ const cPoint=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,cPoint);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pointShades),gl.STATIC_DRAW);
  const pb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(coords),gl.STATIC_DRAW);
  const cb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(shades),gl.STATIC_DRAW);
  const pLoc=gl.getAttribLocation(program,'p'),cLoc=gl.getAttribLocation(program,'c'),tLoc=gl.getUniformLocation(program,'t'),aLoc=gl.getUniformLocation(program,'aspect');
@@ -433,10 +435,10 @@ function initWebGL(){
  function draw(now){
   const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.5),w=Math.max(1,Math.floor(rect.width*dpr)),h=Math.max(1,Math.floor(rect.height*dpr));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
-  gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);gl.useProgram(program);
+  gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);gl.useProgram(program);
   gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.enableVertexAttribArray(pLoc);gl.vertexAttribPointer(pLoc,3,gl.FLOAT,false,0,0);
   gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.enableVertexAttribArray(cLoc);gl.vertexAttribPointer(cLoc,1,gl.FLOAT,false,0,0);
-  gl.uniform1f(tLoc,reduced?0:now*.001);gl.uniform1f(aLoc,w/h);gl.drawArrays(gl.LINES,0,coords.length/3);
+  gl.uniform1f(tLoc,reduced?0:now*.001);gl.uniform1f(aLoc,w/h);gl.drawArrays(gl.LINES,0,coords.length/3);gl.bindBuffer(gl.ARRAY_BUFFER,pPoint);gl.vertexAttribPointer(pLoc,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,cPoint);gl.vertexAttribPointer(cLoc,1,gl.FLOAT,false,0,0);gl.drawArrays(gl.POINTS,0,pointCoords.length/3);
   if(!reduced)raf=requestAnimationFrame(draw);
  }
  raf=requestAnimationFrame(draw);
