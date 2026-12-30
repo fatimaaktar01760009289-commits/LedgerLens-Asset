@@ -89,7 +89,7 @@ async function register(email){
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');assert.equal(r.data[0].lineItems.length,2,'Restore must preserve invoice line items');
   const restoredCustomerId=r.data[0].customerId;
   const restoredReversal=r.data[0].payments.find(payment=>payment.reversedAt&&payment.reversalReason==='Correct bank allocation entered in error');
-  assert.ok(restoredReversal,'Restore must retain reversed payment history');
+  assert.ok(restoredReversal,'Restore must retain reversed payment history. Restored rows: '+JSON.stringify(r.data[0].payments));
   assert.equal(restoredReversal.reversalReason,'Correct bank allocation entered in error');
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
