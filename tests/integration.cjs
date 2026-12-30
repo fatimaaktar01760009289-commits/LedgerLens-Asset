@@ -73,6 +73,15 @@ async function register(email){
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
   r=await request('/api/invoices','POST',{number:'LL-EUR-001',customerId:restoredCustomerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:45,lineItems:[{description:'Euro work',quantity:1,unitPrice:45}],currency:'EUR',status:'SENT'});assert.equal(r.response.status,201);
   r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.ok(Array.isArray(r.data.currencies));const usdReport=r.data.currencies.find(x=>x.currency==='USD'),eurReport=r.data.currencies.find(x=>x.currency==='EUR');assert.ok(usdReport&&eurReport,'Report must separate USD and EUR rather than add them together');assert.equal(usdReport.invoiceCount,1);assert.equal(Number(usdReport.outstanding),0);assert.equal(Number(eurReport.outstanding),45);
+  r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);
+  const roundTripCsv=r.data.replace('LL-EUR-001','LL-EUR-ROUNDTRIP');
+  r=await request('/api/import/invoices','POST',{csv:roundTripCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
+  assert.equal(r.data.created,1,'CSV export should round-trip an unpaid itemized invoice');
+  assert.ok(r.data.rejected.length>=1,'CSV import should explicitly reject invoices with existing paid balances');
+  r=await request('/api/invoices');assert.equal(r.response.status,200);
+  const roundTripInvoice=r.data.find(i=>i.number==='LL-EUR-ROUNDTRIP');assert.ok(roundTripInvoice);
+  assert.equal(roundTripInvoice.lineItems.length,1);assert.equal(Number(roundTripInvoice.lineItems[0].unitPrice),45);
+
   r=await request('/api/invoices','POST',{number:'LL-VOID-001',customerId:restoredCustomerId,issueDate:'2026-12-08',dueDate:'2027-01-15',total:30,lineItems:[{description:'Voided invoice',quantity:1,unitPrice:30}],currency:'USD',status:'SENT'});
   assert.equal(r.response.status,201);const voidInvoiceId=r.data.id;
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'VOID'});assert.equal(r.response.status,200);
