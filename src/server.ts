@@ -169,9 +169,17 @@ app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
 }));
 app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.partial().parse(req.body);
-  if (x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
-  const row = await prisma.invoice.update({ where: { id: req.params.id, organizationId: org(req) }, data: { ...x, total: x.total === undefined ? undefined : new Prisma.Decimal(x.total) } });
-  await audit(req, "UPDATE", "Invoice", row.id); res.json(row);
+  const existing=await prisma.invoice.findFirst({where:{id:req.params.id,organizationId:org(req)},include:{payments:true}});
+  if(!existing){res.status(404).json({error:"Invoice not found"});return;}
+  if(x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
+  const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
+  if(x.total!==undefined&&x.total+0.000001<paid){res.status(409).json({error:"Invoice total cannot be reduced below recorded payments"});return;}
+  const row=await prisma.$transaction(async tx=>{
+    await tx.invoice.update({where:{id:existing.id},data:{...x,total:x.total===undefined?undefined:new Prisma.Decimal(x.total)}});
+    return recalcInvoice(tx,org(req),existing.id);
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  await audit(req, "UPDATE", "Invoice", existing.id);
+  res.json({...existing,...x,...row,id:existing.id});
 }));
 app.delete("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const row = await prisma.invoice.findFirst({ where: { id: req.params.id, organizationId: org(req) }, include: { payments: true } });
@@ -184,19 +192,27 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
   const result = await prisma.$transaction(async tx => {
     const invoice = await tx.invoice.findFirst({ where: { id: req.params.id, organizationId: org(req) }, include: { payments: true } });
     if (!invoice || invoice.status === "VOID") throw new Error("Invoice unavailable");
-    if (x.transactionId && !await tx.bankTransaction.findFirst({ where: { id: x.transactionId, organizationId: org(req) } })) throw new Error("Transaction not found in this workspace");
-    const paid = invoice.payments.reduce((s,p)=>s+Number(p.amount),0);
+    const paid = invoice.payments.reduce((sum,p)=>sum+Number(p.amount),0);
     if (x.amount > Number(invoice.total)-paid+0.000001) throw new Error("Payment exceeds the outstanding balance");
+    let bankTx:null|{id:string;amount:Prisma.Decimal;currency:string}=null;
+    if(x.transactionId){
+      bankTx=await tx.bankTransaction.findFirst({where:{id:x.transactionId,organizationId:org(req)}});
+      if(!bankTx)throw new Error("Transaction not found in this workspace");
+      if(Number(bankTx.amount)<=0)throw new Error("Only incoming transactions can be linked to invoice payments");
+      if(bankTx.currency!==invoice.currency)throw new Error("Transaction and invoice currencies do not match");
+      const linked=await tx.payment.findMany({where:{transactionId:bankTx.id}});
+      const already=linked.reduce((sum,p)=>sum+Number(p.amount),0);
+      if(x.amount>Number(bankTx.amount)-already+0.000001)throw new Error("Payment exceeds the remaining transaction amount");
+    }
     const payment = await tx.payment.create({ data: { organizationId: org(req), invoiceId: invoice.id, transactionId: x.transactionId, amount: new Prisma.Decimal(x.amount), paidAt: x.paidAt, note: x.note } });
     const summary = await recalcInvoice(tx, org(req), invoice.id);
-    if (x.transactionId) {
-      const txPayments = await tx.payment.findMany({ where: { transactionId: x.transactionId } });
-      const bankTx = await tx.bankTransaction.findFirstOrThrow({ where: { id: x.transactionId } });
-      const sum = txPayments.reduce((s,p)=>s+Number(p.amount),0);
-      await tx.bankTransaction.update({ where: { id: bankTx.id }, data: { status: sum >= Number(bankTx.amount) ? "MATCHED" : "PARTIALLY_MATCHED" } });
+    if (bankTx) {
+      const txPayments = await tx.payment.findMany({ where: { transactionId: bankTx.id } });
+      const sum = txPayments.reduce((total,p)=>total+Number(p.amount),0);
+      await tx.bankTransaction.update({ where: { id: bankTx.id }, data: { status: sum >= Number(bankTx.amount)-0.000001 ? "MATCHED" : "PARTIALLY_MATCHED" } });
     }
     return { payment, summary };
-  });
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   await audit(req, "PAYMENT_APPLIED", "Payment", result.payment.id, { invoiceId: req.params.id, amount: x.amount });
   res.status(201).json(result);
 }));
@@ -238,6 +254,8 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     ]);
     if(!t||!i) throw new Error("Transaction or invoice not found");
     if(Number(t.amount)<=0) throw new Error("Only incoming positive transactions can be reconciled");
+    if(t.currency!==i.currency) throw new Error("Transaction and invoice currencies do not match");
+    if(i.status==="VOID") throw new Error("Invoice unavailable");
     const already=(await tx.payment.findMany({where:{transactionId:t.id}})).reduce((s,p)=>s+Number(p.amount),0);
     const paid=i.payments.reduce((s,p)=>s+Number(p.amount),0);
     if(x.amount>Number(t.amount)-already+0.000001) throw new Error("Payment exceeds remaining transaction amount");
