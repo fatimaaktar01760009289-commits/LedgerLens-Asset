@@ -21,7 +21,6 @@ const prisma = new PrismaClient();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined });
 const PgStore = pgSession(session);
 const app = express();
-app.get("/", (_req,res) => res.sendFile(path.join(process.cwd(), "index.html")));
 app.disable("x-powered-by");
 app.set("trust proxy", process.env.NODE_ENV === "production" ? 1 : false);
 app.use(helmet({ contentSecurityPolicy: { directives: {
@@ -49,6 +48,8 @@ app.use(session({
   saveUninitialized: false,
   cookie: { httpOnly: true, secure: process.env.COOKIE_SECURE === "true", sameSite: "lax", maxAge: 8 * 60 * 60 * 1000 }
 }));
+app.get("/", (_req,res) => res.sendFile(path.join(process.cwd(), "index.html")));
+app.use("/api", (_req,res,next) => { res.setHeader("Cache-Control","no-store"); next(); });
 declare module "express-session" { interface SessionData { userId?: string; organizationId?: string } }
 type AuthedRequest = Request & { userId: string; organizationId: string; role: MembershipRole };
 const asyncRoute = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
@@ -354,6 +355,7 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     for(const i of backup.invoices){const row=await tx.invoice.create({data:{organizationId,customerId:i.customerId?customersMap.get(i.customerId):null,number:i.number,issueDate:i.issueDate,dueDate:i.dueDate??null,currency:i.currency,total:new Prisma.Decimal(i.total),notes:i.notes??null,status:i.status}});invoicesMap.set(i.id,row.id);}
     for(const p of backup.payments){await tx.payment.create({data:{organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null}});}
     for(const i of backup.invoices) await recalcInvoice(tx,organizationId,invoicesMap.get(i.id)!);
+    for(const t of backup.transactions){const total=backup.payments.filter(p=>p.transactionId===t.id).reduce((sum,p)=>sum+Number(p.amount),0);await tx.bankTransaction.update({where:{id:transactionsMap.get(t.id)!},data:{status:total<=0?"UNMATCHED":total>=Number(t.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED"}});}
     return {customers:customersMap.size,invoices:invoicesMap.size,transactions:transactionsMap.size,payments:backup.payments.length};
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:120000,maxWait:10000});
   await audit(req,"BACKUP_RESTORED","Workspace",org(req),result as Prisma.InputJsonValue);
