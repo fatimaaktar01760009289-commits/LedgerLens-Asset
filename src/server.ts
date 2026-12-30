@@ -434,6 +434,30 @@ app.get("/api/export/invoices.csv",auth,asyncRoute(async(req,res)=>{
   const csv=[["number","customer","issue_date","due_date","currency","total","paid","balance","status","line_items"].join(","),...rows.map(i=>[i.number,i.customer?.name,i.issueDate.toISOString(),i.dueDate?.toISOString(),i.currency,i.total,i.payments.reduce((s,p)=>s+Number(p.amount),0),Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)),i.status,JSON.stringify(i.lineItems.map(line=>({description:line.description,quantity:String(line.quantity),unitPrice:String(line.unitPrice),lineTotal:String(line.lineTotal)})))].map(esc).join(","))].join("\r\n");
   await audit(req,"EXPORT","Invoice",undefined,{format:"csv"});res.type("text/csv").attachment("ledgerlens-invoices.csv").send(csv);
 }));
+app.get("/api/export/transactions.csv",auth,asyncRoute(async(req,res)=>{
+  const rows=await prisma.bankTransaction.findMany({
+    where:{organizationId:org(req)},
+    include:{payments:true},
+    orderBy:{date:"desc"}
+  });
+  const esc=(value:unknown)=>{
+    const raw=String(value??"");
+    const safe=/^\s*[-+=@]/.test(raw)?"'"+raw:raw;
+    return '"'+safe.replace(/"/g,'""')+'"';
+  };
+  const csv=[
+    ["date","description","amount","currency","reference","status","allocated","remaining"].join(","),
+    ...rows.map(transaction=>{
+      const allocated=transaction.payments.reduce((sum,payment)=>sum+Number(payment.amount),0);
+      return [
+        transaction.date.toISOString(),transaction.description,transaction.amount,transaction.currency,
+        transaction.externalRef,transaction.status,allocated,Math.max(0,Number(transaction.amount)-allocated)
+      ].map(esc).join(",");
+    })
+  ].join("\r\n");
+  await audit(req,"EXPORT","BankTransaction",undefined,{format:"csv"});
+  res.type("text/csv").attachment("ledgerlens-transactions.csv").send(csv);
+}));
 app.get("/api/backup",auth,adminOnly,asyncRoute(async(req,res)=>{
   const organizationId=org(req);
   const [workspace,customers,invoices,transactions,payments]=await Promise.all([
