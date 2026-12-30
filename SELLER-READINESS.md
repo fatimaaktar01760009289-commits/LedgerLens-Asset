@@ -39,7 +39,7 @@ Verified full production pipeline before the browser-level E2E additions: commit
 - Private PostgreSQL 17 preview database: `dpg-dcqdasg8v5cc738rtatg-a`, Free plan, Singapore; expires **29 January 2027**.
 - Earlier static site remains separate at https://ledgerlens-asset.onrender.com.
 - The preview uses a connected Render PostgreSQL database and auto-deploys commits from `main`. It is a disposable review instance only. Do not enter real customer financial data. No paid hosting resource is configured.
-- A previous live Chromium run verified actual WebGL output (8,626 non-transparent pixels at 691×470) and authentication gate/navigation. A new live-preview run is verifying the latest source after deploy.
+- A live-preview Chromium run at commit `1e95d52a7e1461c16e5d40ddde3ceaacc4969198` verified an actual WebGL renderer at 691×470 with 8,913 non-transparent pixels, working login/register tabs and hero navigation, and zero uncaught browser errors. The screenshot is retained as the `ledgerlens-live-preview-browser` CI artifact. The full production pipeline with the new authenticated UI E2E test is still being re-run; the earlier green API/Docker run is not a substitute for that latest result.
 
 ## Remaining production and sale gates
 
