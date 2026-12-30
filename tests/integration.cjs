@@ -193,7 +193,7 @@ async function register(email){
   assert.equal(r.data.authenticated,false,'Accepting a new account invite must not replace a different signed-in owner session');
   const thirdUserId=r.data.user.id;
   r=await request('/api/me','GET',undefined,cookie);assert.equal(r.response.status,200);assert.equal(r.data.user.id,firstUserId,'Original owner session must remain valid after another account accepts an invite');
-  r=await request('/api/auth/login','POST',{email:thirdEmail,password:'new-invite-password-12345'},'');assert.equal(r.response.status,200);
+  r=await request('/api/auth/login','POST',{email:thirdEmail,password:'new-invite-password-12345'},'');assert.equal(r.response.status,200);assert.equal(r.data.organizationId,firstWorkspaceId,'Invitee login should select their invited workspace');
   const thirdCookie=r.response.headers.get('set-cookie').split(';')[0];
   r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.user.email,thirdEmail);
   const expiringEmail='expired-invite-'+Date.now()+'@example.test';
