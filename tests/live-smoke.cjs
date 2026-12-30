@@ -1,0 +1,33 @@
+const assert=require('node:assert/strict');
+const base=(process.env.PREVIEW_URL||'https://ledgerlens-fullstack-preview.onrender.com').replace(/\/$/,'');
+async function get(path,options={}){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+ try{return await fetch(base+path,{...options,signal:controller.signal,redirect:'manual'})}
+ finally{clearTimeout(timer)}
+}
+(async()=>{
+ const health=await get('/healthz');
+ assert.equal(health.status,200,'Preview health endpoint should return HTTP 200');
+ const healthJson=await health.json();
+ assert.deepEqual(healthJson,{status:'ok',database:'ok'});
+ console.log('PASS: live PostgreSQL health check');
+ const home=await get('/');
+ assert.equal(home.status,200,'Application page should return HTTP 200');
+ const html=await home.text();
+ for(const token of ['id="scene3d"','id="authGate"','id="loginForm"','id="registerForm"','initWebGL','/api/invoices','prefers-reduced-motion']){
+  assert.ok(html.includes(token),'Application page missing '+token);
+ }
+ assert.ok(!html.includes('localStorage'),'Financial UI must not claim browser local storage as its database');
+ console.log('PASS: authenticated app shell and interactive WebGL scene are served');
+ let r=await get('/api/me');
+ assert.equal(r.status,401,'Session-protected profile endpoint must reject anonymous requests');
+ r=await get('/api/invoices');
+ assert.equal(r.status,401,'Invoice endpoint must reject anonymous requests');
+ r=await get('/api/backup');
+ assert.equal(r.status,401,'Backup endpoint must reject anonymous requests');
+ console.log('PASS: API authentication gates');
+ r=await get('/api/customers',{method:'POST',headers:{Origin:'https://attacker.invalid','Content-Type':'application/json'},body:JSON.stringify({name:'Must not be created'})});
+ assert.equal(r.status,403,'Cross-origin browser writes must be rejected');
+ console.log('PASS: cross-origin write guard');
+ console.log('LedgerLens deployed preview smoke tests passed.');
+})().catch(error=>{console.error(error);process.exit(1)});
