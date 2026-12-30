@@ -240,15 +240,19 @@ app.post("/api/org/invites",auth,adminOnly,asyncRoute(async(req,res)=>{
     const membership=await prisma.membership.findFirst({where:{userId:existingUser.id,organizationId:org(req)}});
     if(membership){res.status(409).json({error:"This user is already a member of the workspace"});return;}
   }
-  const activeInvite=await prisma.organizationInvite.findFirst({where:{organizationId:org(req),email:input.email,acceptedAt:null,expiresAt:{gt:new Date()}}});
-  if(activeInvite){res.status(409).json({error:"An active invitation already exists for this email",inviteId:activeInvite.id});return;}
   const token=crypto.randomBytes(32).toString("base64url");
   const tokenHash=crypto.createHash("sha256").update(token).digest("hex");
-  const expiresAt=new Date(Date.now()+7*24*60*60*1000);
-  const invite=await prisma.organizationInvite.create({data:{
-    organizationId:org(req),email:input.email,role:input.role,tokenHash,expiresAt,createdBy:actor(req)
-  }});
-  await audit(req,"CREATE","OrganizationInvite",invite.id,{email:input.email,role:input.role,expiresAt:expiresAt.toISOString()});
+  const now=new Date(),expiresAt=new Date(now.getTime()+7*24*60*60*1000);
+  const invite=await prisma.$transaction(async tx=>{
+    await tx.organizationInvite.deleteMany({where:{organizationId:org(req),email:input.email,acceptedAt:null,expiresAt:{lte:now}}});
+    const activeInvite=await tx.organizationInvite.findFirst({where:{organizationId:org(req),email:input.email,acceptedAt:null}});
+    if(activeInvite)throw new Error("An active invitation already exists for this email");
+    const row=await tx.organizationInvite.create({data:{
+      organizationId:org(req),email:input.email,role:input.role,tokenHash,expiresAt,createdBy:actor(req)
+    }});
+    await tx.auditLog.create({data:{organizationId:org(req),actorId:actor(req),action:"CREATE",entityType:"OrganizationInvite",entityId:row.id,metadata:{email:input.email,role:input.role,expiresAt:expiresAt.toISOString()},ipAddress:req.ip}});
+    return row;
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
   const base=process.env.APP_ORIGIN||`${req.protocol}://${req.get("host")}`;
   const inviteUrl=new URL("/",base);
   inviteUrl.searchParams.set("invite",token);
@@ -707,7 +711,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(["Invoice not found","Payment not found","Transaction or invoice not found","Transaction not found in this workspace","Workspace not found","Invitation not found or expired","Pending invitation not found"].includes(message)){
     res.status(404).json({error:message});return;
   }
-  if(message==="Invitation has already been accepted"){res.status(410).json({error:message});return;}
+  if(message==="Invitation has already been accepted"||message==="An active invitation already exists for this email"){res.status(409).json({error:message});return;}
   if(message==="Account is disabled"){res.status(403).json({error:message});return;}
   if(message==="Existing account password is invalid"){res.status(401).json({error:"Invalid email or password"});return;}
   if(message==="Your name is required to create an account"){res.status(400).json({error:message});return;}
