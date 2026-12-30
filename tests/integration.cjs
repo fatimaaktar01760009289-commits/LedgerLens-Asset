@@ -40,7 +40,7 @@ async function register(email){
   r=await request('/api/invoices','POST',{number:'LL-INVALID-LINES',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,lineItems:[{description:'Wrong sum',quantity:1,unitPrice:100}],currency:'USD',status:'SENT'});assert.equal(r.response.status,400,'Invoice lines must sum to the invoice total');
   r=await request('/api/invoices','POST',{number:'LL-TEST-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:250,lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}],currency:'USD',notes:'CI integration invoice',status:'SENT'});
   assert.equal(r.response.status,201,JSON.stringify(r.data));const invoiceId=r.data.id;assert.equal(r.data.lineItems.length,2,'Invoice should persist itemized lines');
-  r=await request('/api/transactions','POST',{date:'2026-12-02',description:'Wrong currency payment',amount:1,currency:'EUR',externalRef:'WRONG-001'});assert.equal(r.response.status,201);const wrongCurrencyTx=r.data.id;
+  r=await request('/api/transactions','POST',{date:'2026-12-02',description:'=1+1',amount:1,currency:'EUR',externalRef:'WRONG-001'});assert.equal(r.response.status,201);const wrongCurrencyTx=r.data.id;
   r=await request('/api/reconcile/'+wrongCurrencyTx+'/'+invoiceId,'POST',{amount:1});assert.equal(r.response.status,400,'Currency mismatch must be rejected');
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.summary.balance,225);
   r=await request('/api/invoices/'+invoiceId,'PATCH',{currency:'EUR'});assert.equal(r.response.status,409,'Invoice currency must be immutable after a payment');
@@ -58,6 +58,8 @@ async function register(email){
   r=await request('/api/import/transactions','POST',{csv});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.created,1);assert.equal(r.data.duplicates.length,1);
   r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.equal(r.data.invoiceCount,1);assert.equal(Number(r.data.outstanding),0);
   r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\/csv/);assert.match(r.data,/LL-TEST-001/);assert.ok(r.data.includes("'=1+1"),'CSV export must neutralize spreadsheet formula injection');
+  r=await request('/api/export/transactions.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\\/csv/);
+  assert.ok(r.data.includes("'=1+1"),'Transaction CSV export must neutralize spreadsheet formula injection');
   r=await request('/api/backup');assert.equal(r.response.status,200);assert.equal(r.data.format,'ledgerlens-backup-v1');assert.equal(r.data.invoices.length,1);assert.equal(r.data.invoices[0].lineItems.length,2,'Backup must include invoice line items');
   r=await request('/api/backup/restore','POST',r.data);assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.restored,true);
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(r.data.length,1);assert.equal(r.data[0].status,'PAID');assert.equal(r.data[0].lineItems.length,2,'Restore must preserve invoice line items');
