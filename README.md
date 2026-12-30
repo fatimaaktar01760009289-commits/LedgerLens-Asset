@@ -1,57 +1,51 @@
 # LedgerLens
 
-LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation application for freelancers and small businesses. The product UI is served by the same Node.js application as its API; financial records are stored in PostgreSQL, not browser local storage.
+LedgerLens is a self-hosted invoice, payment-tracking and bank-CSV reconciliation application. The authenticated UI and API run from one Node.js service; workspace data lives in PostgreSQL, not browser localStorage.
 
-**Source:** https://github.com/fatimaaktar01760009289-commits/LedgerLens-Asset  
-**Full-stack live preview:** https://ledgerlens-fullstack-preview.onrender.com  
+**Source repository:** https://github.com/fatimaaktar01760009289-commits/LedgerLens-Asset  
+**Full-stack preview:** https://ledgerlens-fullstack-preview.onrender.com  
 **Earlier static preview:** https://ledgerlens-asset.onrender.com
 
-> Preview status: the Docker-based full-stack preview is live on Render Free in Singapore with private PostgreSQL 17. The database expires on **29 January 2027** and the free web service may sleep when idle. This disposable preview is for short-term review only; do not store real customer financial data here or treat it as production hosting. The earlier static preview remains a separate service. The disposable full-stack preview auto-deploys main-branch commits; GitHub source/production checks run independently, and this preview policy is not a substitute for buyer-controlled production release approval. No paid resource was created.
+> **Preview warning:** The full-stack Render preview currently uses a Free web service and a Free PostgreSQL 17 database. The database expires on **29 January 2027** and the web service may sleep when idle. Use it only for short-term review with synthetic data. Do not enter real customer financial or personal information. It is not the buyer's production environment and carries no uptime, retention or backup guarantee. No paid Render resource is configured.
 
-## Application capabilities
+## Current product functionality
 
-- Owner registration, sign-in, sign-out, PostgreSQL-backed sessions and organization/workspace switching.
-- Organization-scoped customers, invoices, bank transactions and payments; add/edit/delete customers and add existing registered users as workspace members (owner-controlled administration, no invite email).
-- Create, edit, issue and void itemized invoices with multiple description/quantity/unit-price lines and a calculated total; print or save a customer-facing invoice as PDF from the browser. An invoice with payment history cannot be hard-deleted.
-- Partial manual payments and bank-transaction-linked partial reconciliation, with reason-required, audited reversal controls for correcting allocations.
-- CSV import for invoices and bank transactions, with duplicate transaction fingerprints and row-level rejection reporting.
-- Suggested invoice/transaction matches that require human confirmation.
-- Paid, partial, unpaid, overdue and void states; outstanding/received/invoiced summaries.
-- Invoice CSV export/import round-trips itemized line details and VOID status; CSV rows with payment history are rejected with a clear reason instead of silently dropping allocations. Transaction CSV export, organization-scoped JSON backup and validated restore preserve reversal metadata.
-- Role-gated workspace settings, JSON backup/restore and audit trail (OWNER/ADMIN); only OWNER can grant ADMIN or remove a member.
-- A GPU-rendered WebGL torus with pointer-responsive CSS 3D depth, orbital motion, and reduced-motion support. Scene values remain placeholders until an authenticated workspace has loaded; no sample revenue or customers are shown.
+- Owner registration, secure sign-in/sign-out, PostgreSQL-backed sessions, workspace switching and verified password change. A password change revokes the account's other active sessions.
+- Workspace-scoped customers, members, invoices, bank transactions, payments and audit records.
+- OWNER / ADMIN / MEMBER roles. OWNER/ADMIN can issue single-use invite links for new or existing accounts; invite links are stored as token hashes, expire after seven days and can be revoked. An invite recipient can create a new account or prove an existing account password. Link delivery is manual; no email provider is configured. Only OWNER can grant ADMIN or remove members.
+- Multi-line invoice creation/editing with quantity, unit price and server-validated totals; browser print / Save as PDF; draft, sent, partial, paid, overdue and void states. Invoices with payment history cannot be hard-deleted, and a paid invoice must have its active payments reversed before it can be voided.
+- Partial manual payments and partial bank-linked reconciliation. Payment reversal requires a reason and retains the original payment, date, amount, linked transaction, reversal timestamp, actor and reason; reversed allocations are excluded from applied balances.
+- Bank transaction creation/editing, statement CSV import, duplicate fingerprint detection, ignore/restore and safe-delete controls. Transactions with payment history are locked. Imported arbitrary CSV columns are not retained; a migration also redacts such legacy payloads while preserving canonical transaction fields.
+- Human-confirmed reconciliation suggestions. Suggestions are not authoritative; users must verify the underlying statement and invoice.
+- Currency-separated dashboard/report totals and receivables ageing buckets. Mixed currencies are never added together.
+- Invoice CSV import/export with itemized line-item round-trip and VOID status. CSV rows that contain a paid amount/status without the underlying payment-allocation history are rejected rather than silently losing financial records. Transaction CSV export is available.
+- Workspace JSON backup/restore with validation and retained payment-reversal history. Separate GPG-encrypted PostgreSQL backup/restore scripts support whole-database disaster recovery.
+- Role-gated audit, workspace settings and backup operations; same-origin protection for state-changing requests; Helmet security headers, CSP, Zod input validation, rate limits and PostgreSQL-backed session storage.
+- A real custom WebGL 3D scene (rotating torus/particle geometry, depth-tested pixels, CSS perspective/orbit layers and pointer-responsive depth). Reduced-motion preferences are respected. No fake customer names, invoices, revenue, usage counts or financial results are displayed.
 
-LedgerLens does not connect directly to bank accounts, initiate transfers, process card payments, send invoices by email, calculate taxes, or guarantee matching accuracy. Users must verify imported statements and every suggested match.
+LedgerLens does not connect directly to bank accounts, fetch statements automatically, move funds, process card payments, email invoices, calculate jurisdiction-specific taxes or replace a statutory general ledger. Users remain responsible for the correctness of source records and reconciliation choices.
 
-## Optional Render preview deployment
-
-The checked-in render.yaml describes a separate Docker web service and private PostgreSQL connection on Render Free plans in Singapore. The current repository's existing static site is not converted or destroyed. The free Postgres preview expires 30 days after creation (29 January 2027 for the currently provisioned preview database), and the free web service can sleep when idle. It is for short-term workflow review only, not for real customer financial data, durable backups, uptime commitments or production launch. No paid plan is selected by this Blueprint. A first Blueprint sync must be reviewed and approved in Render before the service is created. For ongoing commercial operation, deploy on buyer-controlled infrastructure or select appropriately sized paid infrastructure after reviewing current costs and retention requirements.
-
-## Release notes
-
-- [Engineering release notes: current feature scope, CI evidence and known limits](docs/RELEASE_NOTES.md)
-
-## Run locally with Docker
+## Run locally with Docker Compose
 
 Requirements: Docker Engine and Docker Compose v2.
 
-1. Copy .env.example to .env.
-2. Set POSTGRES_PASSWORD to a long random URL-safe value (hex is suitable), and SESSION_SECRET to at least 32 random bytes.
-3. Keep APP_ORIGIN=http://localhost:3000, NODE_ENV=development, and COOKIE_SECURE=false for local HTTP.
-4. Run:
+1. Copy `.env.example` to `.env`.
+2. Set a unique, long random `POSTGRES_PASSWORD` and a `SESSION_SECRET` of at least 32 random bytes. Keep `.env` outside source control.
+3. For local HTTP use `APP_ORIGIN=http://localhost:3000`, `NODE_ENV=development`, `COOKIE_SECURE=false`.
+4. Start the stack:
 
 ```bash
 docker compose up --build -d
 docker compose ps
 ```
 
-5. Open http://localhost:3000 and register the first owner account. Confirm the API/database health at http://localhost:3000/healthz.
+5. Open http://localhost:3000, register the first OWNER account, and verify http://localhost:3000/healthz reports a healthy database.
 
-The container runs checksummed, advisory-lock-protected SQL migrations before starting the API. PostgreSQL data is stored in the named Docker volume ledgerlens_db.
+PostgreSQL data is stored in the named Docker volume `ledgerlens_db`. The application runs checksummed, PostgreSQL advisory-lock-protected SQL migrations before starting the API.
 
-## Production HTTPS deployment
+## Buyer-owned HTTPS deployment
 
-Use a buyer-owned server with Docker, a DNS name pointing to it, inbound TCP ports 80/443, and persistent storage. Edit .env:
+Use a buyer-controlled server with Docker, a domain pointing to the server, inbound TCP 80/443 and persistent storage. Set the following values in `.env`:
 
 ```dotenv
 NODE_ENV=production
@@ -63,18 +57,24 @@ COOKIE_SECURE=true
 APP_PORT=3000
 ```
 
-Then start the stack with the Caddy HTTPS profile:
+Then run:
 
 ```bash
 docker compose --profile https up --build -d
 docker compose ps
 ```
 
-Caddy obtains and renews TLS certificates for the configured domain and proxies traffic to the app. Do not expose PostgreSQL publicly. Do not run production with COOKIE_SECURE=false, weak secrets, or the default example values. Use a host firewall, restrict SSH, update the OS/Docker regularly, monitor disk/database capacity, and maintain off-host encrypted backups.
+Caddy provisions and renews TLS for the configured domain and proxies to the app. Keep PostgreSQL private. Do not use example secrets, weak passwords or `COOKIE_SECURE=false` in production. Restrict server access, monitor database/storage capacity, patch the host and containers, and configure off-host encrypted backups. Review hosting costs, persistence, recovery objectives and regional privacy requirements before choosing infrastructure.
 
-## Encrypted PostgreSQL backup and restore
+## Backup and restore
 
-Install GnuPG on the host. Create a strong passphrase file outside the repository and restrict it to the deployment operator (for example, mode 0600). The scripts use OpenPGP AES-256 authenticated encryption so corruption or tampering is detected at decryption. Set BACKUP_PASSPHRASE_FILE and optionally BACKUP_DIR in the shell before running:
+### Workspace-level JSON backup
+
+The OWNER/ADMIN interface/API can export and restore a single workspace's customers, invoices, line items, bank transactions, payments and reversal metadata. Restore replaces records only in the selected workspace; it does not replace user accounts, session rows or historical audit records.
+
+### Full PostgreSQL disaster recovery
+
+Install GnuPG on the host, create a strong passphrase file outside the repository and restrict its permissions (for example, `chmod 600`). Set the following before running the encrypted backup script:
 
 ```bash
 export BACKUP_PASSPHRASE_FILE=/secure/path/ledgerlens-backup-passphrase.txt
@@ -82,58 +82,67 @@ export BACKUP_DIR=/secure/backups
 bash scripts/backup.sh
 ```
 
-Restore is destructive and requires an explicit environment confirmation after taking a current backup:
+Restore is destructive. First make a current backup, then explicitly confirm:
 
 ```bash
 export BACKUP_PASSPHRASE_FILE=/secure/path/ledgerlens-backup-passphrase.txt
 RESTORE_CONFIRM=YES bash scripts/restore.sh /secure/backups/ledgerlens-postgres-YYYYMMDDTHHMMSSZ.dump.gpg
 ```
 
-Test restore into a separate staging database before relying on a backup for disaster recovery. Keep passphrases separate from backup files. The in-app JSON restore replaces records only in the selected workspace and does not replace PostgreSQL users, session rows or audit history; full disaster recovery uses the encrypted PostgreSQL backup.
+Rehearse restore into a separate staging database before trusting a backup for disaster recovery. Store the backup and passphrase separately. Define retention, rotation, monitoring and recovery procedures for the buyer's own environment.
 
-## Development and test commands
+## Development and verification
 
 ```bash
 npm install
-npx --yes prisma@6.19.3 generate
+npx prisma generate
 npm run typecheck
 npm run build
 node dist/migrate.js
 npm test
 ```
 
-The GitHub Actions workflow runs TypeScript checks, build, fresh/repeated migrations, a populated legacy-database upgrade test (including raw CSV data redaction), a pruned Docker runtime boot, and PostgreSQL-backed HTTP integration tests. It also publishes a production-only CycloneDX SBOM and dependency-audit evidence as a 30-day CI artifact. A passing pipeline is necessary but not a substitute for production staging, browser-device testing, security review, load testing, accounting validation or a recovery drill.
+GitHub Actions currently covers:
+- Production dependency audit report and production-only CycloneDX SBOM artifact.
+- Prisma client generation, strict TypeScript check and production build.
+- Fresh PostgreSQL migrations, migration rerun and a populated legacy-database upgrade test (including raw bank-row redaction).
+- Pruned production Docker image boot, health endpoint, UI/WebGL assets, anonymous API denial and cross-origin write rejection.
+- PostgreSQL-backed HTTP integration tests for workspace isolation, invitation/session lifecycle, password change/session revocation, invoices, partial payments, non-destructive reversal, transaction lifecycle, CSV import/export, currency reports, backup/restore and authorization.
+- Real Chromium browser end-to-end coverage for WebGL pixels, registration, itemized invoice creation, partial payment, manual transaction creation, human-confirmed reconciliation, currency reports and session persistence.
+- Separate live-preview Chromium/WebGL verification with a screenshot artifact.
 
-## Data model and API
+A green automated pipeline is engineering evidence, not an independent penetration test, accounting/tax certification, accessibility audit, load/performance certification or acceptance of buyer production operations. Before handling real financial data, deploy to buyer-controlled staging and perform an independent review and encrypted backup/restore drill.
 
-Core entities: User, Organization, Membership, Customer, Invoice, BankTransaction, Payment and AuditLog.
+## Core API routes
 
-Important routes:
-- POST /api/auth/register, POST /api/auth/login, POST /api/auth/logout, GET /api/me
-- GET/POST /api/customers
-- GET/POST/PATCH/DELETE /api/invoices
-- POST /api/invoices/:id/payments
-- GET/POST /api/transactions, POST /api/import/transactions
-- POST /api/reconcile/:transactionId/:invoiceId
-- GET /api/reports/summary, GET /api/export/invoices.csv
-- GET /api/backup, POST /api/backup/restore, GET /api/audit
-- GET /healthz
+| Area | Important routes |
+|---|---|
+| Authentication | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/change-password`, `GET /api/me` |
+| Customers | `GET/POST /api/customers`, `PATCH/DELETE /api/customers/:id` |
+| Invoices | `GET/POST /api/invoices`, `PATCH/DELETE /api/invoices/:id`, `POST /api/invoices/:id/payments` |
+| Payments | `POST /api/payments/:paymentId/reverse` |
+| Transactions | `GET/POST /api/transactions`, `PATCH/DELETE /api/transactions/:id`, `POST /api/transactions/:id/ignore`, `POST /api/transactions/:id/unignore` |
+| Imports / reconciliation | `POST /api/import/invoices`, `POST /api/import/transactions`, `POST /api/reconcile/:transactionId/:invoiceId` |
+| Workspace collaboration | `GET/POST /api/org/invites`, `GET /api/invites/:token`, `POST /api/invites/accept`, `DELETE /api/org/invites/:id` |
+| Reports / data | `GET /api/reports/summary`, `GET /api/export/invoices.csv`, `GET /api/export/transactions.csv`, `GET /api/backup`, `POST /api/backup/restore`, `GET /api/audit` |
+| Health | `GET /healthz` |
 
-All authenticated business data reads and writes are scoped to the active organization. State-changing browser requests require the same-origin Origin header; Helmet serves a same-origin external JavaScript asset under CSP. Sessions use PostgreSQL and HTTP-only SameSite cookies. The first registration creates the first workspace OWNER. OWNER/ADMIN can add existing registered LedgerLens users; only OWNER can grant ADMIN or remove members. No invitation email is sent.
+All authenticated business data is scoped to the active organization. Unsafe browser requests require the expected same-origin Origin header; API responses use no-store caching. Sessions are held in PostgreSQL with HTTP-only, SameSite cookies and Secure cookies in production.
 
-## Current release limitations and buyer diligence
+## Known limitations and commercial diligence
 
-This repository is not yet independently security-audited or certified. It does not currently implement MFA, self-service password reset, email verification, invitations, an immutable append-only audit store, server-side PDF generation, scheduled recurring invoices, tax rules, direct bank feeds, payment processing, or accounting-standard general-ledger reporting. The app is a focused invoice/payment reconciliation tool, not a substitute for a regulated accounting system.
+LedgerLens is a focused invoice/payment reconciliation product, not a complete accounting or compliance platform. It does not currently provide:
+- MFA, email verification, self-service password reset or recovery.
+- Automated invitation email delivery (invite links must be sent manually).
+- Workspace ownership transfer.
+- Server-side PDF generation (browser print / Save as PDF is provided).
+- Recurring invoices, tax calculation, statutory accounting rules or full general-ledger functionality.
+- Direct bank feeds, automatic statement retrieval, money movement or payment processing.
+- Tamper-proof external audit storage or distributed abuse-rate limiting.
+- Independent penetration testing, third-party security certification or legal/accounting compliance approval.
 
-Before a commercial production rollout, complete:
-- A real staging deployment with persistent PostgreSQL, HTTPS, backups and a successful restore drill.
-- Browser/device, accessibility, performance, concurrency and accounting edge-case testing.
-- Independent penetration/security review, threat model and incident-response procedure.
-- Privacy/retention review, data-processing terms and operational monitoring.
-- Code, dependency, design and media provenance/license review, plus trademark and seller-title checks.
+Before sale or commercial production use, the buyer should verify the exact commit and source archive, seller IP title/provenance, third-party and open-source licenses, accessibility/performance/concurrency, privacy/retention obligations, security findings, and backup recovery. No customers, revenue, profit, traction, certifications, regulatory approvals or independent security results are claimed.
 
-No customers, revenue, profit, traction, certifications or independent security approval are claimed. See SELLER-READINESS.md.
+## Outright asset-sale intent
 
-## Asset-sale and rights
-
-The intended transaction is a one-time outright assignment of seller-owned transferable intellectual-property rights, not a recurring subscription. A buyer must verify ownership and the exact assets included. Third-party dependencies remain subject to their own licenses; seller GitHub, Render, email and other personal accounts are excluded and the buyer should deploy using buyer-owned accounts. A repository or this README does not itself transfer title. Any sale requires a signed written agreement and appropriate legal review.
+The intended transaction is a **one-time outright assignment of seller-owned transferable software assets**, not a subscription, recurring SaaS revenue arrangement or per-copy licence. A repository transfer is not itself a legal transfer of IP. The unsigned template in `docs/ASSET_TRANSFER_AGREEMENT_TEMPLATE.md` and `docs/BUYER_ACCEPTANCE_CHECKLIST.md` are starting points only; qualified counsel must review the precise asset schedule, contribution/contractor rights, third-party license obligations, governing law, liabilities and signed transfer. Seller's personal GitHub/Render/vendor accounts and third-party services are excluded unless separately and lawfully assigned.
