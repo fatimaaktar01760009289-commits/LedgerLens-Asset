@@ -49,6 +49,7 @@ async function register(email){
   r=await request('/api/invoices');assert.equal(r.response.status,200);assert.equal(Number(r.data.find(i=>i.id===invoiceId).paid),0,'Reversing manual payment must restore the invoice balance');
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201);assert.equal(r.data.summary.balance,225);
   r=await request('/api/invoices/'+invoiceId,'PATCH',{currency:'EUR'});assert.equal(r.response.status,409,'Invoice currency must be immutable after a payment');
+  r=await request('/api/invoices/'+invoiceId,'PATCH',{status:'VOID'});assert.equal(r.response.status,409,'Paid invoice must be reversed before it can be voided');
   r=await request('/api/invoices/'+invoiceId,'PATCH',{total:20});assert.equal(r.response.status,409,'Invoice total cannot be lowered below existing payments');
   r=await request('/api/invoices/'+invoiceId,'PATCH',{lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}]});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.lineItems.length,2);
   r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,201);const tx1=r.data.id;
