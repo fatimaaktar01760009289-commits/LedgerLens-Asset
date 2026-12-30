@@ -232,14 +232,51 @@ $('copyInviteLink').onclick=async()=>{
  catch{alert('Copy is unavailable in this browser. Select and copy the invitation URL above.')}
 };
 function txRows(){
- if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
- return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Allocated</th><th>Remaining</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>{
+ if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet. Add one manually or import a bank statement CSV.</div>';
+ return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Allocated</th><th>Remaining</th><th>Match status</th><th>Actions</th></tr></thead><tbody>'+state.transactions.map(t=>{
   const allocated=(t.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
   const remaining=Math.max(0,Number(t.amount)-allocated);
-  const details=(t.payments||[]).length?'<small class="muted" style="display:block">'+t.payments.length+' allocation(s) confirmed</small>':'';
-  return'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+details+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount,t.currency)+'</td><td>'+money(allocated,t.currency)+'</td><td>'+money(remaining,t.currency)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>';
+  const hasHistory=(t.payments||[]).length>0,ignored=t.status==='IGNORED';
+  const details=hasHistory?'<small class="muted" style="display:block">'+(t.payments||[]).filter(p=>!p.reversedAt).length+' active allocation(s), '+(t.payments||[]).filter(p=>p.reversedAt).length+' reversed</small>':'';
+  const controls=hasHistory
+    ?'<button class="secondary" data-tx-edit="'+esc(t.id)+'" disabled>Locked</button>'
+    :'<button class="secondary" data-tx-edit="'+esc(t.id)+'">Edit</button>'+
+      (ignored?'<button class="secondary" data-tx-unignore="'+esc(t.id)+'">Restore</button>':'<button class="secondary" data-tx-ignore="'+esc(t.id)+'">Ignore</button>')+
+      '<button class="danger" data-tx-delete="'+esc(t.id)+'">Delete</button>';
+  return'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+details+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount,t.currency)+'</td><td>'+money(allocated,t.currency)+'</td><td>'+money(remaining,t.currency)+'</td><td><span class="pill '+(ignored?'Draft':'Unpaid')+'">'+esc(t.status||'UNMATCHED')+'</span></td><td><div class="actions">'+controls+'</div></td></tr>';
  }).join('')+'</tbody></table>';
 }
+function openTransactionModal(transaction){
+ $('transactionForm').reset();
+ $('transactionEditId').value=transaction?.id||'';
+ $('transactionModalTitle').textContent=transaction?'Edit bank transaction':'Add bank transaction';
+ $('transactionDate').value=transaction?.date?new Date(transaction.date).toISOString().slice(0,10):today();
+ $('transactionDescription').value=transaction?.description||'';
+ $('transactionReference').value=transaction?.externalRef||'';
+ $('transactionAmount').value=transaction?.amount??'';
+ $('transactionCurrency').value=transaction?.currency||state.workspace?.baseCurrency||'USD';
+ $('transactionModal').classList.add('show');
+}
+function closeTransactionModal(){$('transactionModal').classList.remove('show')}
+$('newTransaction').onclick=()=>openTransactionModal();
+$('cancelTransaction').onclick=closeTransactionModal;
+$('transactionForm').onsubmit=async e=>{
+ e.preventDefault();
+ const button=$('transactionForm').querySelector('button[type=submit]');button.disabled=true;
+ const id=$('transactionEditId').value;
+ const payload={
+  date:$('transactionDate').value,
+  description:$('transactionDescription').value.trim(),
+  externalRef:$('transactionReference').value.trim()||null,
+  amount:Number($('transactionAmount').value),
+  currency:$('transactionCurrency').value
+ };
+ try{
+  if(id)await api('/api/transactions/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(payload)});
+  else await api('/api/transactions',{method:'POST',body:JSON.stringify(payload)});
+  closeTransactionModal();await refresh();go('transactions');
+ }catch(error){alert(error.message)}finally{button.disabled=false}
+};
 function printInvoice(id){
  const i=state.invoices.find(x=>x.id===id);if(!i)return;
  const w=window.open('about:blank','_blank','width=900,height=720');if(!w){alert('Allow pop-ups to print this invoice.');return;}
@@ -251,6 +288,20 @@ function printInvoice(id){
  w.document.open();w.document.write(page);w.document.close();w.focus();setTimeout(()=>w.print(),350);
 }
 function bindTables(){
+ document.querySelectorAll('[data-tx-edit]').forEach(b=>{
+  if(!b.disabled)b.onclick=()=>openTransactionModal(state.transactions.find(t=>t.id===b.dataset.txEdit));
+ });
+ document.querySelectorAll('[data-tx-ignore]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('Ignore this bank transaction? It will no longer appear in reconciliation suggestions.'))return;
+  try{await api('/api/transactions/'+encodeURIComponent(b.dataset.txIgnore)+'/ignore',{method:'POST',body:JSON.stringify({})});await refresh()}catch(error){alert(error.message)}
+ });
+ document.querySelectorAll('[data-tx-unignore]').forEach(b=>b.onclick=async()=>{
+  try{await api('/api/transactions/'+encodeURIComponent(b.dataset.txUnignore)+'/unignore',{method:'POST',body:JSON.stringify({})});await refresh()}catch(error){alert(error.message)}
+ });
+ document.querySelectorAll('[data-tx-delete]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('Delete this unallocated transaction? Transactions with payment history remain locked for audit.'))return;
+  try{await api('/api/transactions/'+encodeURIComponent(b.dataset.txDelete),{method:'DELETE'});await refresh()}catch(error){alert(error.message)}
+ });
  document.querySelectorAll('[data-print]').forEach(b=>b.onclick=()=>printInvoice(b.dataset.print));
  document.querySelectorAll('[data-customer-edit]').forEach(b=>b.onclick=()=>openCustomerModal(state.customers.find(c=>c.id===b.dataset.customerEdit)));
  document.querySelectorAll('[data-customer-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this customer? Linked invoices prevent deletion.'))return;try{await api('/api/customers/'+encodeURIComponent(b.dataset.customerDelete),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
@@ -349,7 +400,7 @@ function suggest(transaction){
  }).filter(Boolean).sort((a,b)=>b.score-a.score);
 }
 function renderMatches(){
- const open=state.transactions.filter(t=>Number(t.amount)>(t.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0)+.005);
+ const open=state.transactions.filter(t=>t.status!=='IGNORED'&&Number(t.amount)>(t.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0)+.005);
  if(!open.length){$('matches').innerHTML='<div class="empty">No unmatched incoming transactions. Import a bank CSV to begin.</div>';return}
  $('matches').innerHTML=open.map(t=>{
   const choices=suggest(t);
