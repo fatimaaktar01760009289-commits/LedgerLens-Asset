@@ -26,7 +26,7 @@ The GitHub Actions production workflow includes:
 - Upgrade test from the original populated schema, including legacy bank-CSV raw-data redaction.
 - Pruned production Docker image boot against PostgreSQL, HTTP health, app assets, anonymous API denial and same-origin write guard.
 - PostgreSQL HTTP integration tests for tenant isolation, invitations/session isolation, customers, itemized invoices, transaction lifecycle, payment/reversal, concurrent allocation, CSV import/export, reports and backup/restore.
-- Live Chromium test of the deployed WebGL canvas, actual rendered pixels, login/registration UI, and browser error count (scheduled / push-triggered).
+- Live Chromium test of the deployed WebGL canvas, actual rendered pixels, login/registration UI, and browser error count (push-triggered). Commit `1e95d52a7e1461c16e5d40ddde3ceaacc4969198` rendered 8,913 non-transparent pixels at 691×470 with zero uncaught browser errors and an uploaded screenshot artifact. Production CI now additionally runs authenticated app E2E through invoice creation, partial payment, manual bank transaction creation and confirmed reconciliation; its latest run is still in progress.
 
 These automated checks are engineering evidence, not a third-party penetration test, financial/accounting certification, statutory tax approval, accessibility audit, load test, uptime guarantee or production customer-data acceptance.
 
