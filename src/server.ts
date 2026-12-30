@@ -389,6 +389,38 @@ app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
   await audit(req,"IMPORT","BankTransaction",undefined,{created:created.length,duplicates:duplicates.length,rejected:rejected.length});
   res.status(201).json({created:created.length,duplicates,rejected});
 }));
+app.post("/api/payments/:paymentId/reverse",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const paymentId=routeParam(req,"paymentId");
+  const input=z.object({reason:z.string().trim().min(10).max(1000)}).parse(req.body);
+  const result=await prisma.$transaction(async tx=>{
+    const payment=await tx.payment.findFirst({
+      where:{id:paymentId,organizationId:org(req)},
+      include:{invoice:true,transaction:true}
+    });
+    if(!payment)throw new Error("Payment not found");
+    await tx.payment.delete({where:{id:payment.id}});
+    const invoiceSummary=await recalcInvoice(tx,org(req),payment.invoiceId);
+    let transactionStatus:null|"UNMATCHED"|"PARTIALLY_MATCHED"|"MATCHED"=null;
+    if(payment.transaction){
+      const remaining=await tx.payment.findMany({where:{transactionId:payment.transaction.id}});
+      const allocated=remaining.reduce((sum,item)=>sum+Number(item.amount),0);
+      transactionStatus=allocated<=0?"UNMATCHED":allocated>=Number(payment.transaction.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED";
+      await tx.bankTransaction.update({where:{id:payment.transaction.id},data:{status:transactionStatus}});
+    }
+    await tx.auditLog.create({data:{
+      organizationId:org(req),actorId:actor(req),action:"PAYMENT_REVERSED",
+      entityType:"Payment",entityId:payment.id,
+      metadata:{
+        invoiceId:payment.invoiceId,transactionId:payment.transactionId,
+        amount:Number(payment.amount),currency:payment.invoice.currency,
+        originalPaidAt:payment.paidAt.toISOString(),reason:input.reason
+      },
+      ipAddress:req.ip
+    }});
+    return {reversedPaymentId:payment.id,invoice:invoiceSummary,transactionStatus};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
+  res.json({success:true,...result});
+}));
 app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req,res) => {
   const x=z.object({amount,paidAt:z.coerce.date().optional(),note:z.string().max(1000).optional()}).parse(req.body);
   const result=await prisma.$transaction(async tx=>{
