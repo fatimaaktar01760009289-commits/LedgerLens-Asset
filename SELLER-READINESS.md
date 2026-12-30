@@ -14,7 +14,7 @@ The browser interface has been changed to call the authenticated API instead of 
 - Public URL: https://ledgerlens-asset.onrender.com
 - Existing Render service is configured as a Static Site, not an Express web service.
 - A static host cannot run the PostgreSQL-backed API. The current public URL is therefore a visual/static preview only until a buyer-owned or approved full-stack deployment is configured.
-- No production PostgreSQL database has been provisioned for this project. No paid service or resource has been created.
+- A free Render Postgres preview database exists in Singapore and expires on 29 January 2027. It is not production storage. No paid service or resource has been created.
 - The current repository code has not yet been proven by a successful live staging deployment or completed independent validation.
 
 ## Required before production sale/launch
