@@ -70,7 +70,7 @@ async function register(email){
   const restoredCustomerId=r.data[0].customerId;
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
-  r=await request('/api/invoices','POST',{number:'LL-EUR-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:45,lineItems:[{description:'Euro work',quantity:1,unitPrice:45}],currency:'EUR',status:'SENT'});assert.equal(r.response.status,201);
+  r=await request('/api/invoices','POST',{number:'LL-EUR-001',customerId:restoredCustomerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:45,lineItems:[{description:'Euro work',quantity:1,unitPrice:45}],currency:'EUR',status:'SENT'});assert.equal(r.response.status,201);
   r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.ok(Array.isArray(r.data.currencies));const usdReport=r.data.currencies.find(x=>x.currency==='USD'),eurReport=r.data.currencies.find(x=>x.currency==='EUR');assert.ok(usdReport&&eurReport,'Report must separate USD and EUR rather than add them together');assert.equal(usdReport.invoiceCount,1);assert.equal(Number(usdReport.outstanding),0);assert.equal(Number(eurReport.outstanding),45);
   r=await request('/api/invoices','POST',{number:'LL-VOID-001',customerId:restoredCustomerId,issueDate:'2026-12-08',dueDate:'2027-01-15',total:30,lineItems:[{description:'Voided invoice',quantity:1,unitPrice:30}],currency:'USD',status:'SENT'});
   assert.equal(r.response.status,201);const voidInvoiceId=r.data.id;
