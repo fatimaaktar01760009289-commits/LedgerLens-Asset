@@ -32,7 +32,7 @@ Trust boundaries:
 - Concurrency tests that attempt simultaneous payments against the same invoice and bank transaction.
 - Fuzzing and limits for malformed/large CSV and JSON imports.
 - Dependency, container image and host vulnerability scanning.
-- Backup confidentiality, tamper detection and full restore drill.
+- Backup confidentiality, tamper detection and full restore drill, including reversed allocation rows.
 - Access-control review for every API route and each role.
 - Incident response, data retention/deletion and privacy review.
 
