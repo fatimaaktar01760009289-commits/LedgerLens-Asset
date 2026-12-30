@@ -72,6 +72,10 @@ const adminOnly = (req: Request, res: Response, next: NextFunction) => {
   if (role(req) !== "OWNER" && role(req) !== "ADMIN") { res.status(403).json({ error: "Insufficient permissions" }); return; }
   next();
 };
+const ownerOnly = (req: Request, res: Response, next: NextFunction) => {
+  if (role(req) !== "OWNER") { res.status(403).json({ error: "Workspace owner permission required" }); return; }
+  next();
+};
 const amount = z.coerce.number().finite().positive().max(999999999999).refine(v=>Math.abs(v*100-Math.round(v*100))<0.0000001,"Amount must have at most two decimal places");
 const lineItemInput = z.object({
   description: z.string().trim().min(1).max(250),
@@ -169,6 +173,52 @@ app.post("/api/customers", auth, asyncRoute(async (req, res) => {
   const x = z.object({ name: z.string().trim().min(1).max(160), email: z.string().email().optional().nullable(), phone: z.string().max(50).optional().nullable(), notes: z.string().max(4000).optional().nullable() }).parse(req.body);
   const row = await prisma.customer.create({ data: { ...x, organizationId: org(req) } });
   await audit(req, "CREATE", "Customer", row.id); res.status(201).json(row);
+}));
+const customerInput=z.object({
+  name:z.string().trim().min(1).max(160),
+  email:z.union([z.string().email().max(254),z.literal("")]).optional().nullable(),
+  phone:z.string().max(50).optional().nullable(),
+  notes:z.string().max(4000).optional().nullable()
+});
+app.patch("/api/customers/:id",auth,asyncRoute(async(req,res)=>{
+  const x=customerInput.partial().parse(req.body),id=routeParam(req,"id");
+  const existing=await prisma.customer.findFirst({where:{id,organizationId:org(req)}});
+  if(!existing){res.status(404).json({error:"Customer not found"});return;}
+  const row=await prisma.customer.update({where:{id:existing.id},data:{...x,email:x.email===""?null:x.email}});
+  await audit(req,"UPDATE","Customer",row.id);
+  res.json(row);
+}));
+app.delete("/api/customers/:id",auth,asyncRoute(async(req,res)=>{
+  const id=routeParam(req,"id");
+  const existing=await prisma.customer.findFirst({where:{id,organizationId:org(req)}});
+  if(!existing){res.status(404).json({error:"Customer not found"});return;}
+  const invoices=await prisma.invoice.count({where:{organizationId:org(req),customerId:id}});
+  if(invoices>0){res.status(409).json({error:"Customer has linked invoices. Move those invoices to another customer before deleting."});return;}
+  await prisma.customer.delete({where:{id}});
+  await audit(req,"DELETE","Customer",id);
+  res.status(204).end();
+}));
+app.get("/api/org/members",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const rows=await prisma.membership.findMany({where:{organizationId:org(req)},include:{user:{select:{id:true,name:true,email:true,disabledAt:true}}},orderBy:{createdAt:"asc"}});
+  res.json(rows.map(m=>({userId:m.user.id,name:m.user.name,email:m.user.email,role:m.role,disabled:!!m.user.disabledAt,createdAt:m.createdAt})));
+}));
+app.post("/api/org/members",auth,adminOnly,asyncRoute(async(req,res)=>{
+  const x=z.object({email:z.string().email().max(254).transform(v=>v.toLowerCase()),role:z.enum(["ADMIN","MEMBER"]).default("MEMBER")}).parse(req.body);
+  if(x.role==="ADMIN"&&role(req)!=="OWNER"){res.status(403).json({error:"Only the workspace owner can add administrators"});return;}
+  const user=await prisma.user.findUnique({where:{email:x.email}});
+  if(!user||user.disabledAt){res.status(404).json({error:"That user has not registered an active LedgerLens account yet. No email invitation was sent."});return;}
+  const row=await prisma.membership.create({data:{userId:user.id,organizationId:org(req),role:x.role}});
+  await audit(req,"CREATE","Membership",row.id,{memberEmail:user.email,role:x.role});
+  res.status(201).json({userId:user.id,name:user.name,email:user.email,role:row.role});
+}));
+app.delete("/api/org/members/:userId",auth,ownerOnly,asyncRoute(async(req,res)=>{
+  const userId=routeParam(req,"userId");
+  const member=await prisma.membership.findFirst({where:{userId,organizationId:org(req)}});
+  if(!member){res.status(404).json({error:"Workspace member not found"});return;}
+  if(member.role==="OWNER"){res.status(409).json({error:"The owner membership cannot be removed. Transfer ownership first."});return;}
+  await prisma.membership.delete({where:{id:member.id}});
+  await audit(req,"DELETE","Membership",member.id);
+  res.status(204).end();
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
   const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: true, lineItems: true }, orderBy: { createdAt: "desc" } });
