@@ -96,7 +96,7 @@ async function register(email){
   r=await request('/api/org/members');assert.equal(r.response.status,200);assert.ok(r.data.some(m=>m.userId===secondUserId&&m.role==='MEMBER'));
   r=await request('/api/org/members','POST',{email:'unregistered-'+Date.now()+'@example.test',role:'MEMBER'});assert.equal(r.response.status,404,'Unknown emails must not be silently invited');
   r=await request('/api/org/switch','POST',{organizationId:firstWorkspaceId},secondCookie);assert.equal(r.response.status,200);
-  r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,1,'Authorized member should see its workspace records');
+  r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,3,'Authorized member should see all workspace invoices');assert.ok(r.data.some(i=>i.number==='LL-TEST-001'));
   r=await request('/api/audit','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not read admin audit data');
   r=await request('/api/backup','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not export workspace backup');
   r=await request('/api/org','PATCH',{name:'Unauthorized workspace edit',baseCurrency:'USD'},secondCookie);assert.equal(r.response.status,403,'Member role must not change workspace settings');
