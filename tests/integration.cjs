@@ -43,6 +43,7 @@ async function register(email){
   r=await request('/api/transactions','POST',{date:'2026-12-02',description:'Wrong currency payment',amount:1,currency:'EUR',externalRef:'WRONG-001'});assert.equal(r.response.status,201);const wrongCurrencyTx=r.data.id;
   r=await request('/api/reconcile/'+wrongCurrencyTx+'/'+invoiceId,'POST',{amount:1});assert.equal(r.response.status,400,'Currency mismatch must be rejected');
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:25,paidAt:'2026-12-02'});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.summary.balance,225);
+  r=await request('/api/invoices/'+invoiceId,'PATCH',{currency:'EUR'});assert.equal(r.response.status,409,'Invoice currency must be immutable after a payment');
   r=await request('/api/invoices/'+invoiceId,'PATCH',{total:20});assert.equal(r.response.status,409,'Invoice total cannot be lowered below existing payments');
   r=await request('/api/invoices/'+invoiceId,'PATCH',{lineItems:[{description:'Consulting',quantity:2,unitPrice:100},{description:'Support',quantity:1,unitPrice:50}]});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.lineItems.length,2);
   r=await request('/api/transactions','POST',{date:'2026-12-03',description:'NORTHWIND LL-TEST-001 transfer',amount:100,currency:'USD',externalRef:'PAY-001'});assert.equal(r.response.status,201);const tx1=r.data.id;
@@ -63,6 +64,12 @@ async function register(email){
   const restoredCustomerId=r.data[0].customerId;
   r=await request('/api/invoices/'+r.data[0].id,'DELETE');assert.equal(r.response.status,409,'Paid invoice with payment history must not be deleted');
   r=await request('/api/audit');assert.equal(r.response.status,200);assert.ok(r.data.some(x=>x.action==='BACKUP_RESTORED'));
+  r=await request('/api/invoices','POST',{number:'LL-VOID-001',customerId:restoredCustomerId,issueDate:'2026-12-08',dueDate:'2027-01-15',total:30,lineItems:[{description:'Voided invoice',quantity:1,unitPrice:30}],currency:'USD',status:'SENT'});
+  assert.equal(r.response.status,201);const voidInvoiceId=r.data.id;
+  r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'VOID'});assert.equal(r.response.status,200);
+  r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'SENT'});assert.equal(r.response.status,409,'Voided invoices cannot be reactivated');
+  r=await request('/api/invoices/'+voidInvoiceId+'/payments','POST',{amount:5,paidAt:'2026-12-08'});assert.equal(r.response.status,400,'Voided invoices cannot accept payments');
+  r=await request('/api/invoices/'+voidInvoiceId,'DELETE');assert.equal(r.response.status,204,'Void invoice with no payments can be removed');
   const invoiceCsv=['number,customer,issueDate,dueDate,total,notes,currency','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Consulting,USD','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Duplicate,USD',',Missing Number,2026-12-08,,0,Invalid,USD'].join('\\n');
   r=await request('/api/import/invoices','POST',{csv:invoiceCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
   assert.equal(r.data.created,1,'A valid invoice CSV row should be created');assert.equal(r.data.duplicates.length,1);assert.equal(r.data.rejected.length,1);
