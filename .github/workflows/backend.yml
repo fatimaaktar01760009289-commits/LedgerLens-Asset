@@ -1,4 +1,4 @@
-name: LedgerLens backend checks
+name: LedgerLens production checks
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  backend:
+  test:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -22,20 +22,20 @@ jobs:
           --health-cmd "pg_isready -U ledgerlens -d ledgerlens_test"
           --health-interval 10s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ledgerlens:test-password@localhost:5432/ledgerlens_test
+      SESSION_SECRET: ci-only-secret-value-that-is-long-enough-123
+      APP_ORIGIN: http://127.0.0.1:3321
+      COOKIE_SECURE: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - run: npm install
       - run: npx prisma generate
       - run: npm run typecheck
-        env:
-          DATABASE_URL: postgresql://ledgerlens:test-password@localhost:5432/ledgerlens_test
-          SESSION_SECRET: ci-only-secret-value-that-is-long-enough-123
-          APP_ORIGIN: http://localhost:3000
-      - run: npx prisma db push
-        env:
-          DATABASE_URL: postgresql://ledgerlens:test-password@localhost:5432/ledgerlens_test
+      - run: npm run build
+      - run: npx prisma migrate deploy
+      - run: npm test
