@@ -103,7 +103,7 @@ const fingerprint = (date: string, description: string, amountValue: string, ref
 const recalcInvoice = async (tx: Prisma.TransactionClient, organizationId: string, invoiceId: string) => {
   const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, organizationId }, include: { payments: true } });
   if (!invoice) throw new Error("Invoice not found");
-  const paid = invoice.payments.reduce((s, p) => s + Number(p.amount), 0);
+  const paid = invoice.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
   const total = Number(invoice.total);
   const status: InvoiceStatus = invoice.status === "VOID" ? "VOID" : paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : invoice.status === "DRAFT" ? "DRAFT" : "SENT";
   await tx.invoice.update({ where: { id: invoiceId }, data: { status } });
@@ -329,7 +329,7 @@ app.post("/api/invites/accept",asyncRoute(async(req,res)=>{
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
   const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: { include: { transaction: { select: { id: true, externalRef: true, description: true } } } }, lineItems: true }, orderBy: { createdAt: "desc" } });
-  res.json(rows.map(i => ({ ...i, paid: i.payments.reduce((s,p)=>s+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)) })));
+  res.json(rows.map(i => ({ ...i, paid: i.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)) })));
 }));
 app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.parse(req.body);
@@ -350,7 +350,7 @@ app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   await prisma.$transaction(async tx=>{
     const existing=await tx.invoice.findFirst({where:{id,organizationId:org(req)},include:{payments:true,lineItems:true}});
     if(!existing)throw new Error("Invoice not found");
-    const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
+    const paid=existing.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
     if(existing.status==="VOID"&&Object.keys(x).some(key=>key!=="status"||x.status!=="VOID"))throw new Error("Voided invoices are locked; delete only if no payments remain");
     if(existing.status==="VOID"&&x.status!==undefined&&x.status!=="VOID")throw new Error("A voided invoice cannot be reactivated");
     if(existing.payments.length&&x.currency!==undefined&&x.currency!==existing.currency)throw new Error("Invoice currency cannot change after payments are recorded");
@@ -380,7 +380,7 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
   const result = await prisma.$transaction(async tx => {
     const invoice = await tx.invoice.findFirst({ where: { id: routeParam(req,"id"), organizationId: org(req) }, include: { payments: true } });
     if (!invoice || invoice.status === "VOID") throw new Error("Invoice unavailable");
-    const paid = invoice.payments.reduce((sum,p)=>sum+Number(p.amount),0);
+    const paid = invoice.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
     if (x.amount > Number(invoice.total)-paid+0.000001) throw new Error("Payment exceeds the outstanding balance");
     let bankTx:null|{id:string;amount:Prisma.Decimal;currency:string}=null;
     if(x.transactionId){
@@ -388,14 +388,14 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
       if(!bankTx)throw new Error("Transaction not found in this workspace");
       if(Number(bankTx.amount)<=0)throw new Error("Only incoming transactions can be linked to invoice payments");
       if(bankTx.currency!==invoice.currency)throw new Error("Transaction and invoice currencies do not match");
-      const linked=await tx.payment.findMany({where:{transactionId:bankTx.id}});
+      const linked=await tx.payment.findMany({where:{transactionId:bankTx.id,reversedAt:null}});
       const already=linked.reduce((sum,p)=>sum+Number(p.amount),0);
       if(x.amount>Number(bankTx.amount)-already+0.000001)throw new Error("Payment exceeds the remaining transaction amount");
     }
     const payment = await tx.payment.create({ data: { organizationId: org(req), invoiceId: invoice.id, transactionId: x.transactionId, amount: new Prisma.Decimal(x.amount), paidAt: x.paidAt, note: x.note } });
     const summary = await recalcInvoice(tx, org(req), invoice.id);
     if (bankTx) {
-      const txPayments = await tx.payment.findMany({ where: { transactionId: bankTx.id } });
+      const txPayments = await tx.payment.findMany({ where: { transactionId: bankTx.id, reversedAt: null } });
       const sum = txPayments.reduce((total,p)=>total+Number(p.amount),0);
       await tx.bankTransaction.update({ where: { id: bankTx.id }, data: { status: sum >= Number(bankTx.amount)-0.000001 ? "MATCHED" : "PARTIALLY_MATCHED" } });
     }
@@ -533,11 +533,14 @@ app.post("/api/payments/:paymentId/reverse",auth,adminOnly,asyncRoute(async(req,
       include:{invoice:true,transaction:true}
     });
     if(!payment)throw new Error("Payment not found");
-    await tx.payment.delete({where:{id:payment.id}});
+    if(payment.reversedAt)throw new Error("Payment has already been reversed");
+    await tx.payment.update({where:{id:payment.id},data:{
+      reversedAt:new Date(),reversedById:actor(req),reversalReason:input.reason
+    }});
     const invoiceSummary=await recalcInvoice(tx,org(req),payment.invoiceId);
     let transactionStatus:null|"UNMATCHED"|"PARTIALLY_MATCHED"|"MATCHED"=null;
     if(payment.transaction){
-      const remaining=await tx.payment.findMany({where:{transactionId:payment.transaction.id}});
+      const remaining=await tx.payment.findMany({where:{transactionId:payment.transaction.id,reversedAt:null}});
       const allocated=remaining.reduce((sum,item)=>sum+Number(item.amount),0);
       transactionStatus=allocated<=0?"UNMATCHED":allocated>=Number(payment.transaction.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED";
       await tx.bankTransaction.update({where:{id:payment.transaction.id},data:{status:transactionStatus}});
@@ -567,7 +570,7 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     if(Number(t.amount)<=0) throw new Error("Only incoming positive transactions can be reconciled");
     if(t.currency!==i.currency) throw new Error("Transaction and invoice currencies do not match");
     if(i.status==="VOID") throw new Error("Invoice unavailable");
-    const already=(await tx.payment.findMany({where:{transactionId:t.id}})).reduce((s,p)=>s+Number(p.amount),0);
+    const already=(await tx.payment.findMany({where:{transactionId:t.id,reversedAt:null}})).reduce((s,p)=>s+Number(p.amount),0);
     const paid=i.payments.reduce((s,p)=>s+Number(p.amount),0);
     if(x.amount>Number(t.amount)-already+0.000001) throw new Error("Payment exceeds remaining transaction amount");
     if(x.amount>Number(i.total)-paid+0.000001) throw new Error("Payment exceeds invoice balance");
@@ -644,7 +647,7 @@ app.get("/api/export/transactions.csv",auth,asyncRoute(async(req,res)=>{
   const csv=[
     ["date","description","amount","currency","reference","status","allocated","remaining"].join(","),
     ...rows.map(transaction=>{
-      const allocated=transaction.payments.reduce((sum,payment)=>sum+Number(payment.amount),0);
+      const allocated=transaction.payments.filter(payment=>!payment.reversedAt).reduce((sum,payment)=>sum+Number(payment.amount),0);
       return [
         transaction.date.toISOString(),transaction.description,transaction.amount,transaction.currency,
         transaction.externalRef,transaction.status,allocated,Math.max(0,Number(transaction.amount)-allocated)
@@ -735,7 +738,7 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     }
     for(const p of backup.payments){await tx.payment.create({data:{organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null}});}
     for(const i of backup.invoices) await recalcInvoice(tx,organizationId,invoicesMap.get(i.id)!);
-    for(const t of backup.transactions){const total=backup.payments.filter(p=>p.transactionId===t.id).reduce((sum,p)=>sum+Number(p.amount),0);await tx.bankTransaction.update({where:{id:transactionsMap.get(t.id)!},data:{status:total<=0?"UNMATCHED":total>=Number(t.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED"}});}
+    for(const t of backup.transactions){const total=backup.payments.filter(p=>p.transactionId===t.id&&!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);await tx.bankTransaction.update({where:{id:transactionsMap.get(t.id)!},data:{status:total<=0?"UNMATCHED":total>=Number(t.amount)-0.000001?"MATCHED":"PARTIALLY_MATCHED"}});}
     return {customers:customersMap.size,invoices:invoicesMap.size,transactions:transactionsMap.size,payments:backup.payments.length};
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:120000,maxWait:10000});
   await audit(req,"BACKUP_RESTORED","Workspace",org(req),result as Prisma.InputJsonValue);
