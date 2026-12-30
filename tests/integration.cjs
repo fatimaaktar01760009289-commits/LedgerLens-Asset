@@ -72,7 +72,7 @@ async function register(email){
   r=await request('/api/invoices/'+voidInvoiceId,'DELETE');assert.equal(r.response.status,204,'Void invoice with no payments can be removed');
   const invoiceCsv=['number,customer,issueDate,dueDate,total,notes,currency,quantity,unitPrice,email,phone','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Consulting,USD,2,25,csv@example.test,+15551112222','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Duplicate,USD,2,25,,',',Missing Number,2026-12-08,,0,Invalid,USD,,,,'].join('\\n');
   r=await request('/api/import/invoices','POST',{csv:invoiceCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
-  assert.equal(r.data.created,1,'A valid invoice CSV row should be created');assert.equal(r.data.duplicates.length,1);assert.equal(r.data.rejected.length,1);
+  assert.equal(r.data.created,1,'A valid invoice CSV row should be created: '+JSON.stringify(r.data));assert.equal(r.data.duplicates.length,1);assert.equal(r.data.rejected.length,1);
   r=await request('/api/invoices');assert.equal(r.response.status,200);
   const csvInvoice=r.data.find(x=>x.number==='LL-CSV-001');assert.ok(csvInvoice);assert.equal(csvInvoice.lineItems.length,1);assert.equal(Number(csvInvoice.total),50);assert.equal(Number(csvInvoice.lineItems[0].quantity),2);assert.equal(Number(csvInvoice.lineItems[0].unitPrice),25);assert.equal(csvInvoice.customer.email,'csv@example.test');
   r=await request('/api/invoices','POST',{number:'LL-RACE-001',customerId:restoredCustomerId,issueDate:'2026-12-07',dueDate:'2027-01-15',total:100,lineItems:[{description:'Concurrency test',quantity:1,unitPrice:100}],currency:'USD',status:'SENT'});
