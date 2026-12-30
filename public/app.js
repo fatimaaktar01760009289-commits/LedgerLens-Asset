@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[]};
+const state={invoices:[],transactions:[],customers:[],payments:[],user:null,workspace:null,role:null,memberships:[],teamMembers:[],teamInvites:[],inviteToken:null,inviteInfo:null};
 const today=()=>new Date().toISOString().slice(0,10);
 const money=(n,currency=state.workspace?.baseCurrency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(Number(n)||0);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -19,6 +19,27 @@ async function api(path,options={}){
 function authMessage(message,kind=''){const el=$('authMessage');el.textContent=message;el.className='auth-message '+kind}
 function authMode(mode){$('loginForm').hidden=mode!=='login';$('registerForm').hidden=mode!=='register';$('showLogin').classList.toggle('active',mode==='login');$('showRegister').classList.toggle('active',mode==='register');authMessage(mode==='login'?'Sign in to your workspace.':'Create an owner account and a new workspace.')}
 $('showLogin').onclick=()=>authMode('login');$('showRegister').onclick=()=>authMode('register');
+async function prepareInvite(token){
+ state.inviteToken=token;
+ try{
+  const info=await api('/api/invites/'+encodeURIComponent(token));
+  state.inviteInfo=info;
+  $('authGate').hidden=false;$('appContent').hidden=true;$('workspace').hidden=true;$('accountBar').hidden=true;
+  authMode('register');
+  $('showLogin').hidden=true;$('showRegister').hidden=true;
+  $('registerNameField').hidden=info.existingUser;
+  $('registerName').required=!info.existingUser;
+  $('registerName').value=info.existingName||'';
+  $('registerEmail').value=info.email;$('registerEmail').readOnly=true;
+  $('registerOrgField').hidden=true;$('registerOrg').required=false;
+  $('registerPasswordLabel').textContent=info.existingUser?'Existing account password':'Create a password (12+ characters)';
+  $('registerForm').querySelector('button[type=submit]').textContent='Accept workspace invitation';
+  authMessage('Invited to '+info.organizationName+' as '+info.role+'. Link expires '+new Date(info.expiresAt).toLocaleString()+'.');
+ }catch(error){
+  showSignedOut(error.message||'This invitation is invalid or has expired.');
+  authMessage(error.message||'This invitation is invalid or has expired.','error');
+ }
+}
 function showWorkspace(){
  $('authGate').hidden=true;$('appContent').hidden=false;$('workspace').hidden=false;$('accountBar').hidden=false;
  $('accountName').textContent=state.user.name+' · '+state.role;
@@ -39,6 +60,7 @@ async function loadWorkspace(){
  state.invoices=values[0];state.transactions=values[1];state.customers=values[2];state.memberships=values[3];
  state.payments=state.invoices.flatMap(i=>(i.payments||[]).map(p=>({...p,invoiceId:i.id})));
  try{state.teamMembers=await api('/api/org/members')}catch{state.teamMembers=[]}
+ try{state.teamInvites=await api('/api/org/invites')}catch{state.teamInvites=[]}
  showWorkspace();render();
  try{renderAudit(await api('/api/audit'))}catch{$('auditRecords').innerHTML='<div class="empty">Audit trail is restricted to workspace owners and administrators.</div>'}
 }
@@ -52,11 +74,22 @@ $('loginForm').onsubmit=async e=>{
  catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
 };
 $('registerForm').onsubmit=async e=>{
- e.preventDefault();const b=$('registerForm').querySelector('button[type=submit]');b.disabled=true;authMessage('Creating secure workspace…');
- try{await api('/api/auth/register',{method:'POST',body:JSON.stringify({name:$('registerName').value.trim(),email:$('registerEmail').value.trim(),organizationName:$('registerOrg').value.trim(),password:$('registerPassword').value})});await loadWorkspace()}
- catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
+ e.preventDefault();const b=$('registerForm').querySelector('button[type=submit]');b.disabled=true;
+ try{
+  if(state.inviteToken){
+   authMessage('Accepting secure workspace invitation…');
+   await api('/api/invites/accept',{method:'POST',body:JSON.stringify({token:state.inviteToken,name:$('registerName').value.trim()||undefined,password:$('registerPassword').value})});
+   state.inviteToken=null;state.inviteInfo=null;history.replaceState({},'',window.location.pathname);
+   $('showLogin').hidden=false;$('showRegister').hidden=false;
+   await loadWorkspace();
+  }else{
+   authMessage('Creating secure workspace…');
+   await api('/api/auth/register',{method:'POST',body:JSON.stringify({name:$('registerName').value.trim(),email:$('registerEmail').value.trim(),organizationName:$('registerOrg').value.trim(),password:$('registerPassword').value})});
+   await loadWorkspace();
+  }
+ }catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
 };
-async function logout(){try{await api('/api/auth/logout',{method:'POST'})}catch{}state.invoices=[];state.transactions=[];state.customers=[];state.payments=[];state.user=null;state.workspace=null;showSignedOut('You have signed out.')}
+async function logout(){try{await api('/api/auth/logout',{method:'POST'})}catch{}state.invoices=[];state.transactions=[];state.customers=[];state.payments=[];state.user=null;state.workspace=null;state.inviteToken=null;state.inviteInfo=null;$('showLogin').hidden=false;$('showRegister').hidden=false;$('registerNameField').hidden=false;$('registerName').required=true;$('registerEmail').readOnly=false;$('registerOrgField').hidden=false;$('registerOrg').required=true;showSignedOut('You have signed out.')}
 $('signOut').onclick=logout;$('clearData').onclick=logout;
 $('workspaceSwitch').onchange=async()=>{try{await api('/api/org/switch',{method:'POST',body:JSON.stringify({organizationId:$('workspaceSwitch').value})});await loadWorkspace()}catch(e){alert(e.message)}};
 function go(tab){document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id===tab));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));render()}
@@ -160,15 +193,24 @@ $('customerForm').onsubmit=async e=>{
 function renderTeamMembers(){
  const canManage=state.role==='OWNER'||state.role==='ADMIN';
  $('memberAddTools').hidden=!canManage;
- if(!canManage){$('memberList').innerHTML='<div class="empty">Ask a workspace owner or administrator to manage access.</div>';return}
+ if(!canManage){$('memberList').innerHTML='<div class="empty">Ask a workspace owner or administrator to manage access.</div>';$('inviteList').innerHTML='';return}
  $('memberRole').querySelector('option[value="ADMIN"]').disabled=state.role!=='OWNER';
  $('memberList').innerHTML=state.teamMembers.length?'<table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>'+state.teamMembers.map(m=>'<tr><td>'+esc(m.name)+'</td><td>'+esc(m.email)+'</td><td>'+esc(m.role)+'</td><td>'+(m.disabled?'Disabled':'Active')+'</td><td>'+(state.role==='OWNER'&&m.role!=='OWNER'?'<button class="danger" data-remove-member="'+esc(m.userId)+'">Remove</button>':'')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No members found.</div>';
+ $('inviteList').innerHTML=state.teamInvites.length?'<h3>Pending invitations</h3><table><thead><tr><th>Email</th><th>Role</th><th>Expires</th><th></th></tr></thead><tbody>'+state.teamInvites.map(inv=>'<tr><td>'+esc(inv.email)+'</td><td>'+esc(inv.role)+'</td><td>'+esc(new Date(inv.expiresAt).toLocaleDateString())+'</td><td><button class="danger" data-revoke-invite="'+esc(inv.id)+'">Revoke</button></td></tr>').join('')+'</tbody></table>':'<div class="muted" style="margin-top:10px">No pending invitations.</div>';
 }
 $('addMember').onclick=async()=>{
  const email=$('memberEmail').value.trim(),memberRole=$('memberRole').value;
- if(!email)return alert('Enter the email address of a registered LedgerLens user.');
- try{await api('/api/org/members',{method:'POST',body:JSON.stringify({email,role:memberRole})});$('memberEmail').value='';await refresh()}
- catch(error){alert(error.message)}
+ if(!email)return alert('Enter the recipient email address.');
+ try{
+  const result=await api('/api/org/invites',{method:'POST',body:JSON.stringify({email,role:memberRole})});
+  $('inviteResult').hidden=false;$('inviteUrl').href=result.inviteUrl;$('inviteUrl').textContent=result.inviteUrl;
+  $('memberEmail').value='';
+  await refresh();
+ }catch(error){alert(error.message)}
+};
+$('copyInviteLink').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('inviteUrl').href);$('copyInviteLink').textContent='Copied';setTimeout(()=>$('copyInviteLink').textContent='Copy invitation link',1600)}
+ catch{alert('Copy is unavailable in this browser. Select and copy the invitation URL above.')}
 };
 function txRows(){
  if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
@@ -193,6 +235,7 @@ function bindTables(){
  document.querySelectorAll('[data-print]').forEach(b=>b.onclick=()=>printInvoice(b.dataset.print));
  document.querySelectorAll('[data-customer-edit]').forEach(b=>b.onclick=()=>openCustomerModal(state.customers.find(c=>c.id===b.dataset.customerEdit)));
  document.querySelectorAll('[data-customer-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this customer? Linked invoices prevent deletion.'))return;try{await api('/api/customers/'+encodeURIComponent(b.dataset.customerDelete),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
+ document.querySelectorAll('[data-revoke-invite]').forEach(b=>b.onclick=async()=>{if(!confirm('Revoke this invitation link? Anyone holding it will no longer be able to join.'))return;try{await api('/api/org/invites/'+encodeURIComponent(b.dataset.revokeInvite),{method:'DELETE'});await refresh()}catch(error){alert(error.message)}});
  document.querySelectorAll('[data-remove-member]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this member from the current workspace? Their account and other workspaces remain unchanged.'))return;try{await api('/api/org/members/'+encodeURIComponent(b.dataset.removeMember),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openModal(state.invoices.find(i=>i.id===b.dataset.edit)));
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this invoice? Invoices with recorded payments cannot be deleted.'))return;try{await api('/api/invoices/'+encodeURIComponent(b.dataset.del),{method:'DELETE'});await refresh()}catch(e){alert(e.message)}});
@@ -381,11 +424,13 @@ if(stage&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
 }
 initWebGL();
 (async()=>{
+ const token=new URLSearchParams(window.location.search).get('invite');
+ if(token){await prepareInvite(token);return}
  try{await loadWorkspace()}
  catch(err){
   const m=String(err.message||err);
   if(m.includes('401')||m.toLowerCase().includes('authentication'))showSignedOut('Sign in or create a workspace to continue.');
-  else showSignedOut('The secure API is not connected at this URL. The public preview host is static; deploy the Docker full-stack application with PostgreSQL to enable account and data workflows.');
+  else showSignedOut('The secure API is not connected at this URL. Deploy the Docker full-stack application with PostgreSQL to enable account and data workflows.');
  }
 })();
 })();
