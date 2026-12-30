@@ -72,8 +72,13 @@ async function register(email){
   r=await request('/api/transactions','POST',{date:'2026-12-04',description:'NORTHWIND final transfer',amount:125,currency:'USD',externalRef:'PAY-002'});assert.equal(r.response.status,201);const tx2=r.data.id;
   r=await request('/api/reconcile/'+tx2+'/'+invoiceId,'POST',{amount:125});assert.equal(r.response.status,201);assert.equal(r.data.invoice.status,'PAID');
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:1,paidAt:'2026-12-05'});assert.equal(r.response.status,400,'Overpayment must be blocked');
-  const csv='date,description,amount,reference,currency\n2026-12-06,Other payment,12.50,BATCH-01,USD\n2026-12-06,Other payment,12.50,BATCH-01,USD';
+  const csv='date,description,amount,reference,currency,accountNumber\n2026-12-06,Other payment,12.50,BATCH-01,USD,ACCT-SECRET-999\n2026-12-06,Other payment,12.50,BATCH-01,USD,ACCT-SECRET-999';
   r=await request('/api/import/transactions','POST',{csv});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.created,1);assert.equal(r.data.duplicates.length,1);
+  r=await request('/api/transactions');assert.equal(r.response.status,200);
+  const importedTx=r.data.find(item=>item.externalRef==='BATCH-01');assert.ok(importedTx);
+  assert.deepEqual(importedTx.rawData,{source:'CSV_IMPORT',sourceRow:2});
+  assert.ok(!JSON.stringify(importedTx.rawData).includes('ACCT-SECRET-999'),'Raw bank CSV fields outside the allowlist must not be persisted');
+
   r=await request('/api/transactions','POST',{date:'2026-12-06',description:'Reviewable manual transaction',amount:35,currency:'USD',externalRef:'MANUAL-TX-01'});assert.equal(r.response.status,201);const editableTxId=r.data.id;
   r=await request('/api/transactions/'+editableTxId,'PATCH',{description:'Corrected manual transaction',externalRef:'MANUAL-TX-02'});assert.equal(r.response.status,200);assert.equal(r.data.description,'Corrected manual transaction');
   r=await request('/api/transactions/'+editableTxId+'/ignore','POST',{});assert.equal(r.response.status,200);assert.equal(r.data.status,'IGNORED');
