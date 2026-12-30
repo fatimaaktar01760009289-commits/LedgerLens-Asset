@@ -369,10 +369,14 @@ app.get("/api/audit",auth,adminOnly,asyncRoute(async(req,res)=>{
 }));
 app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(err instanceof z.ZodError){res.status(400).json({error:"Validation failed",details:err.issues.map(i=>({path:i.path,message:i.message}))});return;}
+  if(err && typeof err==="object" && "type" in err && (err as {type?:string}).type==="entity.too.large"){res.status(413).json({error:"Request body exceeds the allowed size"});return;}
+  if(err instanceof Error && err.name==="CsvError"){res.status(400).json({error:"Invalid CSV format",details:err.message});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2002"){res.status(409).json({error:"A record with this unique value already exists"});return;}
+  if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2003"){res.status(409).json({error:"This record is still referenced and cannot be removed"});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2025"){res.status(404).json({error:"Record not found"});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2034"){res.status(409).json({error:"A concurrent financial update occurred. Refresh and retry."});return;}
   const message=err instanceof Error?err.message:"Unexpected server error";
+  if(message==="Invoice total cannot be reduced below recorded payments"){res.status(409).json({error:message});return;}
   const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
 });
