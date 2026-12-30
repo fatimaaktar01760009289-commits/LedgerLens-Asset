@@ -17,7 +17,7 @@ LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation
 - CSV import for invoices and bank transactions, with duplicate transaction fingerprints and row-level rejection reporting.
 - Suggested invoice/transaction matches that require human confirmation.
 - Paid, partial, unpaid, overdue and void states; outstanding/received/invoiced summaries.
-- Invoice CSV export (including line-item detail), transaction CSV export, organization-scoped JSON backup and validated restore.
+- Invoice CSV export/import round-trips itemized line details and VOID status; CSV rows with payment history are rejected with a clear reason instead of silently dropping allocations. Transaction CSV export, organization-scoped JSON backup and validated restore preserve reversal metadata.
 - Role-gated workspace settings, JSON backup/restore and audit trail (OWNER/ADMIN); only OWNER can grant ADMIN or remove a member.
 - A GPU-rendered WebGL torus with pointer-responsive CSS 3D depth, orbital motion, and reduced-motion support. Scene values remain placeholders until an authenticated workspace has loaded; no sample revenue or customers are shown.
 
