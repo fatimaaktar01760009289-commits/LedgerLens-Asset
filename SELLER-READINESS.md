@@ -1,44 +1,43 @@
-# Seller Readiness — LedgerLens
+# LedgerLens — Seller Readiness
 
-Status: PRE-REVENUE SOFTWARE ASSET / EVALUATION BUILD  
+Status: PRE-RELEASE SOFTWARE ASSET — NOT YET APPROVED FOR PRODUCTION USE  
 Review date: 2026-12-30
 
-## What is being offered
+## Current implementation
 
-A browser-based invoice register and bank-CSV payment reconciliation application, its source repository, and documentation that the seller can prove they own and are entitled to transfer.
+The repository now contains a PostgreSQL/Prisma data model and initial versioned migration; Express API; PostgreSQL-backed sessions; owner registration/login/logout; workspace switching; organization-scoped customer/invoice/transaction/payment APIs; partial payments; currency and balance guards; duplicate transaction fingerprints; CSV import; human-confirmed reconciliation; reports; CSV export; workspace JSON backup/restore; role-gated audit and backup operations; Docker Compose; optional Caddy HTTPS; encrypted PostgreSQL backup/restore scripts; and PostgreSQL HTTP integration tests.
 
-## Current known state
+The browser interface has been changed to call the authenticated API instead of using localStorage. Its 3D scene uses a custom WebGL wireframe torus plus CSS 3D depth and motion; reduced-motion preferences are respected. No fictional customer, transaction, revenue, or growth data is included.
 
-- Public static preview: https://ledgerlens-asset.onrender.com
-- Source repository: https://github.com/fatimaaktar01760009289-commits/LedgerLens-Asset
-- Static Render deployment has reported a successful live deploy.
-- The current repository currently contains the application entry point; supporting legal, privacy, and security documentation is being added.
-- No customer, revenue, profit, or traction claims are made.
-- No live bank API, cloud database, accounts, or multi-user collaboration.
-- No independent security audit or legal review is claimed.
+## Deployment state — important
 
-## Required before advertising an exclusive IP sale
+- Public URL: https://ledgerlens-asset.onrender.com
+- Existing Render service is configured as a Static Site, not an Express web service.
+- A static host cannot run the PostgreSQL-backed API. The current public URL is therefore a visual/static preview only until a buyer-owned or approved full-stack deployment is configured.
+- No production PostgreSQL database has been provisioned for this project. No paid service or resource has been created.
+- The current repository code has not yet been proven by a successful live staging deployment or completed independent validation.
 
-- [ ] Confirm the legal identity and authority of the seller.
-- [ ] Establish provenance for every code contribution and asset.
-- [ ] Review all third-party libraries, fonts, icons, images, templates, and generated content.
-- [ ] Identify any open-source license obligations and excluded third-party rights.
-- [ ] Confirm whether any AI-assisted code has contractual or policy restrictions.
-- [ ] Search and clear the product name, domains, and relevant trademarks in target markets.
-- [ ] Run full browser, mobile, accessibility, and regression testing.
-- [ ] Conduct an independent security review appropriate to intended use.
-- [ ] Obtain qualified legal advice on the sale agreement and applicable law.
-- [ ] Prepare a reproducible buyer handover and backup/restore demonstration.
-- [ ] Specify exact assets, repositories, domains, accounts, and excluded items in signed schedules.
+## Required before production sale/launch
 
-## Transfer boundaries
+- [ ] Verify GitHub Actions run and obtain a passing result for TypeScript, build, migrations, frontend syntax and PostgreSQL integration tests.
+- [ ] Run the Docker Compose app against PostgreSQL 17 in a clean environment.
+- [ ] Perform browser/device testing of registration, session lifecycle, invoices, CSV import, partial payments, reconciliation, exports, backup and restore.
+- [ ] Perform concurrency tests for two simultaneous payments/reconciliation attempts.
+- [ ] Complete an independent security review and fix findings; assess CSRF/session fixation, auth throttling, password policy, privilege boundaries, tenant isolation, backup security, dependency vulnerabilities, logging and incident response.
+- [ ] Add account verification/recovery and MFA if the intended buyer/market requires them.
+- [ ] Complete accessibility, performance and large-import testing.
+- [ ] Execute an encrypted PostgreSQL backup and restore drill on a separate database.
+- [ ] Confirm data retention, privacy, deletion and operator procedures.
+- [ ] Review every code, font, visual, media and dependency license and establish seller title/provenance.
+- [ ] Clear the LedgerLens name and relevant trademarks in target markets.
+- [ ] Obtain qualified legal advice and execute a signed outright IP assignment with a precise asset schedule.
 
-A transaction may assign only rights the seller actually owns and is legally entitled to transfer. Personal GitHub, Render, email, and other vendor accounts must not be handed over; the buyer should create and control buyer-owned accounts. Hosting may be discontinued or moved by the buyer. Third-party components remain subject to their own license terms.
+## Known functional/product exclusions
 
-## Sale claims to avoid
+No MFA, self-service password reset, email verification, email invitations, invoice PDF renderer, scheduled recurring invoices, tax logic, direct bank connections, payment processing, automatic statement fetching, general-ledger accounting, or independent security certification is claimed. Matching suggestions are not authoritative and always require human confirmation.
 
-Do not claim guaranteed revenue, customers, profitability, security certification, legal compliance, trademark ownership, or production suitability without evidence. Do not describe this as a SaaS business or recurring-revenue asset.
+## Sale boundaries and commercial model
 
-## Transaction model
+The intended transaction is a one-time outright sale and assignment of only the rights the seller owns and may lawfully transfer. It is not a subscription, recurring revenue, or per-copy license. Third-party dependencies and assets retain their own license conditions. Personal hosting/GitHub/vendor accounts are excluded; the buyer deploys under buyer-controlled accounts. This repository and these notes do not themselves prove title or transfer intellectual property.
 
-The intended commercial model is a one-time outright asset sale with a written assignment of seller-owned transferable rights, not a subscription or per-copy license. A draft agreement is not a signed agreement and does not establish ownership.
+No customers, revenue, profit, traction, certification, compliance status, or security audit results are claimed.
