@@ -214,41 +214,18 @@ function render(){
  $('transactionTable').innerHTML=txRows();$('outstanding').innerHTML=invoiceRows(state.invoices.filter(i=>balance(i)>.005&&i.status!=='VOID'));
  renderCustomers();renderTeamMembers();renderMatches();bindTables();
 }
-function parseCSV(text){
- const out=[];let row=[],value='',quoted=false;
- for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){value+='"';i++}else if(c==='"')quoted=false;else value+=c}else if(c==='"')quoted=true;else if(c===','){row.push(value);value=''}else if(c==='\n'){row.push(value.replace(/\r$/,''));out.push(row);row=[];value=''}else value+=c}
- if(quoted)throw new Error('CSV contains an unclosed quoted field.');
- if(value.length||row.length){row.push(value.replace(/\r$/,''));out.push(row)}
- return out.filter(r=>r.some(x=>x.trim()));
-}
-function norm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
 function importCSV(kind){$('csvFile').dataset.kind=kind;$('csvFile').click()}
 $('importInv').onclick=()=>importCSV('inv');$('importTx').onclick=$('importTxQuick').onclick=()=>importCSV('tx');
 $('csvFile').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;
  try{
-  const raw=await file.text();
-  if(e.target.dataset.kind==='tx'){
-   const result=await api('/api/import/transactions',{method:'POST',body:JSON.stringify({csv:raw})});
-   await refresh();alert('Created: '+result.created+'\nDuplicate rows: '+result.duplicates.length+'\nRejected rows: '+result.rejected.length);return;
-  }
-  const rows=parseCSV(raw);if(rows.length<2)throw new Error('CSV has no data rows.');
-  const headers=rows.shift().map(norm),col=names=>headers.findIndex(h=>names.includes(h));
-  const ix={number:col(['number','invoicenumber','invoice','id']),customer:col(['customer','client','name']),issue:col(['issuedate','date','created']),due:col(['duedate','due']),total:col(['total','amount','invoiceamount']),notes:col(['notes','description'])};
-  if(ix.number<0||ix.customer<0||ix.total<0)throw new Error('Invoice CSV needs invoice number, customer and total columns.');
-  let added=0,duplicates=0,rejected=0;
-  for(const row of rows){
-   try{
-    const number=(row[ix.number]||'').trim(),name=(row[ix.customer]||'').trim(),total=Number((row[ix.total]||'').replace(/[^0-9.-]/g,''));
-    if(!number||!name||!Number.isFinite(total)||total<=0){rejected++;continue}
-    if(state.invoices.some(i=>i.number.toLowerCase()===number.toLowerCase())){duplicates++;continue}
-    const customer=await ensureCustomer(name);
-    const note=ix.notes>=0?row[ix.notes]||'':'';
-    await api('/api/invoices',{method:'POST',body:JSON.stringify({number,customerId:customer.id,issueDate:ix.issue>=0&&row[ix.issue]?row[ix.issue]:today(),dueDate:ix.due>=0&&row[ix.due]?row[ix.due]:null,total,lineItems:[{description:note||'Imported invoice line',quantity:1,unitPrice:total}],currency:state.workspace.baseCurrency||'USD',notes:note,status:'DRAFT'})});
-    added++;
-   }catch(err){if(/unique|already exists/i.test(err.message))duplicates++;else rejected++}
-  }
-  await refresh();alert('Invoices imported: '+added+'\nDuplicates: '+duplicates+'\nRejected: '+rejected);
+  const raw=await file.text(),kind=e.target.dataset.kind;
+  const endpoint=kind==='tx'?'/api/import/transactions':'/api/import/invoices';
+  const result=await api(endpoint,{method:'POST',body:JSON.stringify({csv:raw})});
+  await refresh();
+  const label=kind==='tx'?'transactions':'invoices';
+  alert('Imported '+label+': '+result.created+'\\nDuplicate rows: '+result.duplicates.length+'\\nRejected rows: '+result.rejected.length+
+   (result.rejected.length?'\\nFirst rejection: row '+result.rejected[0].row+' — '+result.rejected[0].reason:''));
  }catch(err){alert(err.message||'Could not import CSV.')}finally{e.target.value=''}
 };
 function suggest(transaction){
