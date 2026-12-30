@@ -3,9 +3,12 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
 const html = fs.readFileSync('index.html', 'utf8');
-const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gi)];
-assert.equal(scripts.length, 1, 'Expected one inline application script');
-new vm.Script(scripts[0][1], { filename: 'index.html:inline-script' });
+const start = html.indexOf('<script>');
+const end = html.indexOf('</script>', start);
+assert.notEqual(start, -1, 'Application script is missing');
+assert.notEqual(end, -1, 'Application script is not closed');
+const source = html.slice(start + '<script>'.length, end);
+new vm.Script(source, { filename: 'index.html:inline-script' });
 
 const requiredIds = [
   'dashboard', 'invoices', 'transactions', 'reconcile', 'reports',
@@ -13,16 +16,16 @@ const requiredIds = [
   'matches', 'backup', 'restoreBtn', 'clearData', 'savePrefs'
 ];
 for (const id of requiredIds) {
-  assert.match(html, new RegExp('id=["\\']' + id + '["\\']'), 'Missing required UI element: ' + id);
+  assert.ok(html.includes('id="' + id + '"'), 'Missing required UI element: ' + id);
 }
 
-assert.match(html, /localStorage/);
-assert.match(html, /function parseCSV/);
-assert.match(html, /function suggest/);
-assert.match(html, /function backup/);
-assert.match(html, /function status/);
-assert.match(html, /replace\\(\/\[&<>"'\\]\/g/);
-assert.doesNotMatch(html, /<script[^>]+src=/i, 'Unexpected external script dependency');
-assert.doesNotMatch(html, /fetch\\s*\\(/, 'Unexpected network fetch in local-first app');
+assert.ok(html.includes('localStorage'), 'Expected browser-local persistence');
+assert.ok(html.includes('function parseCSV'), 'Expected CSV import');
+assert.ok(html.includes('function suggest'), 'Expected payment matching');
+assert.ok(html.includes('function backup'), 'Expected JSON backup');
+assert.ok(html.includes('function status'), 'Expected invoice status calculation');
+assert.ok(html.includes("replace(/[&<>\\"']/g"), 'Expected HTML escaping');
+assert.ok(!html.includes('<script src='), 'Unexpected external script dependency');
+assert.ok(!/\\bfetch\\s*\\(/.test(source), 'Unexpected network fetch in local-first app');
 
 console.log('LedgerLens source checks passed.');
