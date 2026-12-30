@@ -224,7 +224,7 @@ app.delete("/api/org/members/:userId",auth,ownerOnly,asyncRoute(async(req,res)=>
   res.status(204).end();
 }));
 app.get("/api/invoices", auth, asyncRoute(async (req, res) => {
-  const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: true, lineItems: true }, orderBy: { createdAt: "desc" } });
+  const rows = await prisma.invoice.findMany({ where: { organizationId: org(req) }, include: { customer: true, payments: { include: { transaction: { select: { id: true, externalRef: true, description: true } } } }, lineItems: true }, orderBy: { createdAt: "desc" } });
   res.json(rows.map(i => ({ ...i, paid: i.payments.reduce((s,p)=>s+Number(p.amount),0), balance: Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)) })));
 }));
 app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
