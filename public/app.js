@@ -425,7 +425,7 @@ if(stage&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
 initWebGL();
 (async()=>{
  const token=new URLSearchParams(window.location.search).get('invite');
- if(token){await prepareInvite(token);return}
+ if(token){history.replaceState({},'',window.location.pathname);await prepareInvite(token);return}
  try{await loadWorkspace()}
  catch(err){
   const m=String(err.message||err);
