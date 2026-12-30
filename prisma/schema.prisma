@@ -49,6 +49,7 @@ model User {
   updatedAt    DateTime     @updatedAt
   memberships  Membership[]
   auditEvents  AuditLog[]   @relation("Actor")
+  createdInvites OrganizationInvite[] @relation("InviteCreator")
 }
 
 model Organization {
@@ -63,6 +64,7 @@ model Organization {
   transactions BankTransaction[]
   payments    Payment[]
   auditLogs   AuditLog[]
+  invites     OrganizationInvite[]
 }
 
 model Membership {
@@ -158,6 +160,21 @@ model Payment {
   @@index([organizationId, transactionId])
 }
 
+model OrganizationInvite {
+  id             String         @id @default(cuid())
+  organizationId String
+  email          String
+  role           MembershipRole @default(MEMBER)
+  tokenHash      String         @unique
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdBy      String
+  createdAt      DateTime       @default(now())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator        User           @relation("InviteCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  @@index([organizationId, email, expiresAt])
+}
+ 
 model AuditLog {
   id             String @id @default(cuid())
   organizationId String
