@@ -365,7 +365,7 @@ app.get("/api/export/invoices.csv",auth,asyncRoute(async(req,res)=>{
   const rows=await prisma.invoice.findMany({where:{organizationId:org(req)},include:{payments:true,customer:true,lineItems:true}});
   const esc=(v:unknown)=>{
     const raw=String(v??"");
-    const safe=/^[\\t\\r ]*[=+\\-@]/.test(raw)?"'"+raw:raw;
+    const safe=/^\s*[-+=@]/.test(raw)?"'"+raw:raw;
     return '"'+safe.replace(/"/g,'""')+'"';
   };
   const csv=[["number","customer","issue_date","due_date","currency","total","paid","balance","status","line_items"].join(","),...rows.map(i=>[i.number,i.customer?.name,i.issueDate.toISOString(),i.dueDate?.toISOString(),i.currency,i.total,i.payments.reduce((s,p)=>s+Number(p.amount),0),Math.max(0,Number(i.total)-i.payments.reduce((s,p)=>s+Number(p.amount),0)),i.status,JSON.stringify(i.lineItems.map(line=>({description:line.description,quantity:String(line.quantity),unitPrice:String(line.unitPrice),lineTotal:String(line.lineTotal)})))].map(esc).join(","))].join("\r\n");
