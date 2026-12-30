@@ -40,7 +40,7 @@ app.use((req,res,next) => {
   }
   next();
 });
-app.use(express.json({ limit: "25mb" }));
+app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 app.use(session({
   name: "ledgerlens.sid",
@@ -115,6 +115,8 @@ app.get("/healthz", asyncRoute(async (_req, res) => {
 }));
 app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
 app.use("/api/invites",rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false}));
+app.use("/api/import",rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false}));
+app.use("/api/backup/restore",rateLimit({windowMs:60*60*1000,limit:3,standardHeaders:true,legacyHeaders:false}));
 app.post("/api/auth/register", asyncRoute(async (req, res) => {
   const input = z.object({ name: z.string().trim().min(2).max(100), email: z.string().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(12).max(128), organizationName: z.string().trim().min(2).max(120) }).parse(req.body);
   const passwordHash = await bcrypt.hash(input.password, 12);
