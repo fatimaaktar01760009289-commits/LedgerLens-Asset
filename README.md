@@ -3,21 +3,22 @@
 LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation application for freelancers and small businesses. The product UI is served by the same Node.js application as its API; financial records are stored in PostgreSQL, not browser local storage.
 
 **Source:** https://github.com/fatimaaktar01760009289-commits/LedgerLens-Asset  
-**Current public preview URL:** https://ledgerlens-asset.onrender.com
+**Full-stack live preview:** https://ledgerlens-fullstack-preview.onrender.com  
+**Earlier static preview:** https://ledgerlens-asset.onrender.com
 
-> Deployment note: the existing Render preview service is a Static Site. It can display the cinematic WebGL workspace scene, but it cannot run the Express API or PostgreSQL-backed sign-in. The full-stack app must be deployed from the Dockerfile with PostgreSQL before the account and records workflows work online. No temporary 30-day database is presented as production storage.
+> Preview status: the Docker-based full-stack preview is live on Render Free in Singapore with private PostgreSQL 17. The database expires on **29 January 2027** and the free web service may sleep when idle. This disposable preview is for short-term review only; do not store real customer financial data here or treat it as production hosting. The earlier static preview remains a separate service. No paid resource was created.
 
 ## Application capabilities
 
 - Owner registration, sign-in, sign-out, PostgreSQL-backed sessions and organization/workspace switching.
-- Organization-scoped customers, invoices, bank transactions and payments.
+- Organization-scoped customers, invoices, bank transactions and payments; add/edit/delete customers and add existing registered users as workspace members (owner-controlled administration, no invite email).
 - Create, edit, issue and void itemized invoices with multiple description/quantity/unit-price lines and a calculated total; print or save a customer-facing invoice as PDF from the browser. An invoice with payment history cannot be hard-deleted.
 - Partial manual payments and bank-transaction-linked partial reconciliation.
 - CSV import for invoices and bank transactions, with duplicate transaction fingerprints and row-level rejection reporting.
 - Suggested invoice/transaction matches that require human confirmation.
 - Paid, partial, unpaid, overdue and void states; outstanding/received/invoiced summaries.
 - Invoice CSV export (including line-item detail), transaction CSV export, organization-scoped JSON backup and validated restore.
-- Role-gated workspace settings, JSON backup/restore and audit trail (OWNER/ADMIN).
+- Role-gated workspace settings, JSON backup/restore and audit trail (OWNER/ADMIN); only OWNER can grant ADMIN or remove a member.
 - A GPU-rendered WebGL torus with pointer-responsive CSS 3D depth, orbital motion, and reduced-motion support. Scene values remain placeholders until an authenticated workspace has loaded; no sample revenue or customers are shown.
 
 LedgerLens does not connect directly to bank accounts, initiate transfers, process card payments, send invoices by email, calculate taxes, or guarantee matching accuracy. Users must verify imported statements and every suggested match.
@@ -42,7 +43,7 @@ docker compose ps
 
 5. Open http://localhost:3000 and register the first owner account. Confirm the API/database health at http://localhost:3000/healthz.
 
-The container runs the checked-in Prisma migrations before starting the API. PostgreSQL data is stored in the named Docker volume ledgerlens_db.
+The container runs checksummed, advisory-lock-protected SQL migrations before starting the API. PostgreSQL data is stored in the named Docker volume ledgerlens_db.
 
 ## Production HTTPS deployment
 
@@ -90,10 +91,10 @@ Test restore into a separate staging database before relying on a backup for dis
 
 ```bash
 npm install
-npx prisma generate
+npx --yes prisma@6.19.3 generate
 npm run typecheck
 npm run build
-npx prisma migrate deploy
+node dist/migrate.js
 npm test
 ```
 
@@ -114,7 +115,7 @@ Important routes:
 - GET /api/backup, POST /api/backup/restore, GET /api/audit
 - GET /healthz
 
-All authenticated data reads and writes are scoped to the active organization. Origin checks protect browser write requests; sessions use PostgreSQL and HTTP-only SameSite cookies. The first registration creates the first workspace OWNER. Additional membership administration and invitations should be added before offering broad team onboarding.
+All authenticated business data reads and writes are scoped to the active organization. State-changing browser requests require the same-origin Origin header; Helmet serves a same-origin external JavaScript asset under CSP. Sessions use PostgreSQL and HTTP-only SameSite cookies. The first registration creates the first workspace OWNER. OWNER/ADMIN can add existing registered LedgerLens users; only OWNER can grant ADMIN or remove members. No invitation email is sent.
 
 ## Current release limitations and buyer diligence
 
