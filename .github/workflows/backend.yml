@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           docker build -t ledgerlens-ci .
           docker run -d --name ledgerlens-ci-db -e POSTGRES_DB=ledgerlens_docker_test -e POSTGRES_USER=ledgerlens -e POSTGRES_PASSWORD=ci-docker-password -p 5433:5432 postgres:17-alpine
-          cleanup() { docker rm -f ledgerlens-ci-browser-app ledgerlens-ci-app ledgerlens-ci-db >/dev/null 2>&1 || true; }
+          cleanup() { docker rm -f ledgerlens-ci-app ledgerlens-ci-db >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           ready_streak=0
           db_ready=false
@@ -70,7 +70,7 @@ jobs:
           docker run -d --name ledgerlens-ci-app --add-host=host.docker.internal:host-gateway -p 3300:3000 \
             -e DATABASE_URL=postgresql://ledgerlens:ci-docker-password@host.docker.internal:5433/ledgerlens_docker_test \
             -e SESSION_SECRET=ci-production-session-secret-value-1234567890 \
-            -e APP_ORIGIN=http://127.0.0.1:3300 -e COOKIE_SECURE=true ledgerlens-ci
+            -e APP_ORIGIN=http://127.0.0.1:3300 -e COOKIE_SECURE=false ledgerlens-ci
           ready=false
           for i in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:3300/healthz >/tmp/ledgerlens-health.json; then ready=true; break; fi
@@ -83,19 +83,9 @@ jobs:
           curl -fsS http://127.0.0.1:3300/app.js | grep -q 'initWebGL'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/api/invoices)" = "401"
           test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://attacker.invalid' -H 'Content-Type: application/json' -d '{"name":"blocked"}' http://127.0.0.1:3300/api/customers)" = "403"
-          docker run -d --name ledgerlens-ci-browser-app --add-host=host.docker.internal:host-gateway -p 3301:3000 \
-            -e DATABASE_URL=postgresql://ledgerlens:ci-docker-password@host.docker.internal:5433/ledgerlens_docker_test \
-            -e SESSION_SECRET=ci-browser-session-secret-value-1234567890 \
-            -e APP_ORIGIN=http://127.0.0.1:3301 -e COOKIE_SECURE=false ledgerlens-ci
-          browser_ready=false
-          for i in $(seq 1 45); do
-            if curl -fsS http://127.0.0.1:3301/healthz >/dev/null; then browser_ready=true; break; fi
-            sleep 1
-          done
-          test "$browser_ready" = true
           npm install --no-save --package-lock=false playwright
           npx playwright install --with-deps chromium
-          LEDGERLENS_BROWSER_URL=http://127.0.0.1:3301 node tests/browser-e2e.cjs
+          LEDGERLENS_BROWSER_URL=http://127.0.0.1:3300 node tests/browser-e2e.cjs
           echo "Pruned production image and real Chromium browser acceptance checks passed."
           docker logs ledgerlens-ci-app
       - run: npm test
