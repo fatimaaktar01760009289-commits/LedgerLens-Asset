@@ -190,8 +190,12 @@ async function register(email){
   const thirdToken=new URL(r.data.inviteUrl).searchParams.get('invite');
   r=await request('/api/invites/'+thirdToken);assert.equal(r.response.status,200);assert.equal(r.data.existingUser,false);
   r=await request('/api/invites/accept','POST',{token:thirdToken,name:'New Invite User',password:'new-invite-password-12345'});assert.equal(r.response.status,201,JSON.stringify(r.data));
-  const thirdCookie=r.response.headers.get('set-cookie').split(';')[0],thirdUserId=r.data.user.id;
-  r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.user.email,thirdEmail);
+  assert.equal(r.data.authenticated,false,'Accepting a new account invite must not replace a different signed-in owner session');
+  const thirdUserId=r.data.user.id;
+  r=await request('/api/me','GET',undefined,cookie);assert.equal(r.response.status,200);assert.equal(r.data.user.id,firstUserId,'Original owner session must remain valid after another account accepts an invite');
+  r=await request('/api/auth/login','POST',{email:thirdEmail,password:'new-invite-password-12345'},'');assert.equal(r.response.status,200);
+  const thirdCookie=r.response.headers.get('set-cookie').split(';')[0];
+  r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,r.data.workspace.id);assert.equal(r.data.user.email,thirdEmail);
   const expiringEmail='expired-invite-'+Date.now()+'@example.test';
   r=await request('/api/org/invites','POST',{email:expiringEmail,role:'MEMBER'});assert.equal(r.response.status,201);
   const expiringToken=new URL(r.data.inviteUrl).searchParams.get('invite');
