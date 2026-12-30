@@ -65,6 +65,7 @@ const auth = asyncRoute(async (req, res, next) => {
 const org = (req: Request) => (req as AuthedRequest).organizationId;
 const actor = (req: Request) => (req as AuthedRequest).userId;
 const role = (req: Request) => (req as AuthedRequest).role;
+const routeParam = (req: Request, key: string): string => { const value=req.params[key]; if(typeof value!=="string") throw new Error("Invalid route parameter"); return value; };
 const audit = (req: Request, action: AuditAction, entityType: string, entityId?: string, metadata?: Prisma.InputJsonValue) =>
   prisma.auditLog.create({ data: { organizationId: org(req), actorId: actor(req), action, entityType, entityId, metadata, ipAddress: req.ip } });
 const adminOnly = (req: Request, res: Response, next: NextFunction) => {
@@ -170,7 +171,7 @@ app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
 }));
 app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.partial().parse(req.body);
-  const existing=await prisma.invoice.findFirst({where:{id:req.params.id,organizationId:org(req)},include:{payments:true}});
+  const existing=await prisma.invoice.findFirst({where:{id:routeParam(req,"id"),organizationId:org(req)},include:{payments:true}});
   if(!existing){res.status(404).json({error:"Invoice not found"});return;}
   if(x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
   const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
@@ -250,8 +251,8 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
   const x=z.object({amount,paidAt:z.coerce.date().optional(),note:z.string().max(1000).optional()}).parse(req.body);
   const result=await prisma.$transaction(async tx=>{
     const [t,i]=await Promise.all([
-      tx.bankTransaction.findFirst({where:{id:req.params.transactionId,organizationId:org(req)}}),
-      tx.invoice.findFirst({where:{id:req.params.invoiceId,organizationId:org(req)},include:{payments:true}})
+      tx.bankTransaction.findFirst({where:{id:routeParam(req,"transactionId"),organizationId:org(req)}}),
+      tx.invoice.findFirst({where:{id:routeParam(req,"invoiceId"),organizationId:org(req)},include:{payments:true}})
     ]);
     if(!t||!i) throw new Error("Transaction or invoice not found");
     if(Number(t.amount)<=0) throw new Error("Only incoming positive transactions can be reconciled");
