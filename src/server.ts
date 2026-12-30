@@ -118,7 +118,7 @@ const recalcInvoice = async (tx: Prisma.TransactionClient, organizationId: strin
 };
 app.get("/healthz", asyncRoute(async (_req, res) => {
   await prisma.$queryRaw`SELECT 1`;
-  res.json({ status: "ok", database: "ok" });
+  res.json({ status: "ok", database: "ok", commit: process.env.RENDER_GIT_COMMIT || null });
 }));
 app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
 app.use("/api/invites",rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false}));

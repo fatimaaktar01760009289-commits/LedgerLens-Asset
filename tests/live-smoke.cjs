@@ -6,11 +6,25 @@ async function get(path,options={}){
  finally{clearTimeout(timer)}
 }
 (async()=>{
- const health=await get('/healthz');
- assert.equal(health.status,200,'Preview health endpoint should return HTTP 200');
- const healthJson=await health.json();
- assert.deepEqual(healthJson,{status:'ok',database:'ok'});
- console.log('PASS: live PostgreSQL health check');
+ const expectedCommit=process.env.GITHUB_SHA;
+ let healthJson=null;
+ for(let attempt=0;attempt<72;attempt++){
+  try{
+   const health=await get('/healthz');
+   if(health.status===200){
+    const candidate=await health.json();
+    if(candidate.status==='ok'&&candidate.database==='ok'&&
+       (!expectedCommit||candidate.commit===expectedCommit)){
+     healthJson=candidate;
+     break;
+    }
+   }
+  }catch{}
+  await new Promise(resolve=>setTimeout(resolve,5000));
+ }
+ assert.ok(healthJson,'Preview did not become healthy on the expected GitHub commit within six minutes');
+ if(expectedCommit)assert.equal(healthJson.commit,expectedCommit,'Live Render commit must match the GitHub workflow SHA');
+ console.log('PASS: live PostgreSQL health and exact deployed commit',healthJson.commit||'(commit metadata unavailable)');
  let html='',js='',ready=false;
  for(let attempt=0;attempt<72;attempt++){
   try{
