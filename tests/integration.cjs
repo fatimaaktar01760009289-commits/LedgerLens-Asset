@@ -166,7 +166,7 @@ async function register(email){
   assert.equal(storedInvite.rows[0].tokenHash,crypto.createHash('sha256').update(inviteToken).digest('hex'),'Only the invitation token hash may be stored');
   r=await request('/api/invites/'+inviteToken);assert.equal(r.response.status,200);assert.equal(r.data.email,secondEmail);assert.equal(r.data.existingUser,true);
   r=await request('/api/invites/accept','POST',{token:inviteToken,password:'wrong-password-123'},secondCookie);assert.equal(r.response.status,401,'Existing accounts must prove password ownership');
-  r=await request('/api/invites/accept','POST',{token:inviteToken,password:'correct-horse-battery-staple'},secondCookie);assert.equal(r.response.status,201,JSON.stringify(r.data));
+  r=await request('/api/invites/accept','POST',{token:inviteToken,password:'correct-horse-battery-staple'},secondCookie);assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.authenticated,true,'Existing account may accept its invitation within its own session');
   secondCookie=r.response.headers.get('set-cookie').split(';')[0];
   r=await request('/api/me','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.role,'MEMBER');
   r=await request('/api/auth/login','POST',{email:secondEmail,password:'correct-horse-battery-staple'},'');assert.equal(r.response.status,200);const secondOtherSessionCookie=r.response.headers.get('set-cookie').split(';')[0];
@@ -195,7 +195,7 @@ async function register(email){
   r=await request('/api/me','GET',undefined,cookie);assert.equal(r.response.status,200);assert.equal(r.data.user.id,firstUserId,'Original owner session must remain valid after another account accepts an invite');
   r=await request('/api/auth/login','POST',{email:thirdEmail,password:'new-invite-password-12345'},'');assert.equal(r.response.status,200);
   const thirdCookie=r.response.headers.get('set-cookie').split(';')[0];
-  r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,r.data.workspace.id);assert.equal(r.data.user.email,thirdEmail);
+  r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.user.email,thirdEmail);
   const expiringEmail='expired-invite-'+Date.now()+'@example.test';
   r=await request('/api/org/invites','POST',{email:expiringEmail,role:'MEMBER'});assert.equal(r.response.status,201);
   const expiringToken=new URL(r.data.inviteUrl).searchParams.get('invite');
