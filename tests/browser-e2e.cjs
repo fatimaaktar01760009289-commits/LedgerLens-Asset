@@ -28,16 +28,33 @@ let browser;
   await page.locator('#showRegister').waitFor({state:'visible'});
   await page.waitForTimeout(1100);
 
-  const webglPixels=await page.locator('#scene3d').evaluate(canvas=>{
+  const webglReport=await page.locator('#scene3d').evaluate(async canvas=>{
     const gl=canvas.getContext('webgl');
-    if(!gl||canvas.width<2||canvas.height<2)return 0;
+    if(!gl)return {available:false,width:canvas.width,height:canvas.height,renderer:null,version:null,glError:"NO_CONTEXT",drawnPixels:0};
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    gl.finish();
     const pixels=new Uint8Array(canvas.width*canvas.height*4);
     gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-    let drawn=0;
-    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>0)drawn++;
-    return drawn;
+    let drawnPixels=0,maxAlpha=0,maxRgb=0;
+    for(let i=0;i<pixels.length;i+=4){
+      if(pixels[i+3]>0)drawnPixels++;
+      if(pixels[i+3]>maxAlpha)maxAlpha=pixels[i+3];
+      const rgb=Math.max(pixels[i],pixels[i+1],pixels[i+2]);
+      if(rgb>maxRgb)maxRgb=rgb;
+    }
+    const error=gl.getError();
+    const debug=gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      available:true,width:canvas.width,height:canvas.height,
+      renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),
+      version:gl.getParameter(gl.VERSION),shadingLanguage:gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+      glError:error,drawnPixels,maxAlpha,maxRgb
+    };
   });
-  assert.ok(webglPixels>0,'The live UI must draw real WebGL pixels, not an empty canvas');
+  console.log("Docker Chromium WebGL diagnostics:",JSON.stringify(webglReport));
+  assert.equal(webglReport.available,true,'A WebGL 1 context must be available');
+  assert.ok(webglReport.width>=300&&webglReport.height>=180,'The WebGL canvas must have a real visible size');
+  assert.ok(webglReport.drawnPixels>0,'The live UI must draw real WebGL pixels, not an empty canvas: '+JSON.stringify(webglReport));
 
   const suffix=Date.now().toString(36);
   const email='browser-'+suffix+'@example.test';
