@@ -16,4 +16,4 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY prisma ./prisma
 EXPOSE 3000
-CMD ["sh","-c","npx prisma db push --accept-data-loss=false && node dist/server.js"]
+CMD ["sh","-c","npx prisma db push && node dist/server.js"]
