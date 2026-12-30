@@ -413,6 +413,59 @@ app.post("/api/transactions", auth, asyncRoute(async (req, res) => {
   const row = await prisma.bankTransaction.create({ data: { ...x, organizationId: org(req), fingerprint: fp, amount: new Prisma.Decimal(x.amount) } });
   await audit(req, "CREATE", "BankTransaction", row.id); res.status(201).json(row);
 }));
+app.patch("/api/transactions/:id",auth,asyncRoute(async(req,res)=>{
+  const input=z.object({
+    date:z.coerce.date().optional(),
+    description:z.string().trim().min(1).max(500).optional(),
+    amount:z.coerce.number().finite().refine(value=>value!==0&&Math.abs(value*100-Math.round(value*100))<0.0000001).optional(),
+    currency:z.string().regex(/^[A-Z]{3}$/).optional(),
+    externalRef:z.string().max(160).nullable().optional()
+  }).strict().parse(req.body);
+  if(Object.keys(input).length===0){res.status(400).json({error:"Provide at least one transaction field to update"});return;}
+  const id=routeParam(req,"id");
+  const existing=await prisma.bankTransaction.findFirst({
+    where:{id,organizationId:org(req)},include:{payments:true}
+  });
+  if(!existing){res.status(404).json({error:"Transaction not found"});return;}
+  if(existing.payments.length){res.status(409).json({error:"Transactions with payment history are locked. Reverse allocations first; original statement data remains as an audit record."});return;}
+  const date=input.date??existing.date,description=input.description??existing.description;
+  const amountValue=input.amount??Number(existing.amount),currency=input.currency??existing.currency;
+  const externalRef=input.externalRef===undefined?existing.externalRef:input.externalRef;
+  const nextFingerprint=fingerprint(date.toISOString().slice(0,10),description,String(amountValue),externalRef??"",currency);
+  const row=await prisma.bankTransaction.update({
+    where:{id:existing.id},
+    data:{date,description,amount:new Prisma.Decimal(amountValue),currency,externalRef,fingerprint:nextFingerprint,status:"UNMATCHED"}
+  });
+  await audit(req,"UPDATE","BankTransaction",row.id,{fields:Object.keys(input)});
+  res.json(row);
+}));
+app.post("/api/transactions/:id/ignore",auth,asyncRoute(async(req,res)=>{
+  const id=routeParam(req,"id");
+  const transaction=await prisma.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
+  if(!transaction){res.status(404).json({error:"Transaction not found"});return;}
+  if(transaction.payments.length){res.status(409).json({error:"A transaction with payment history cannot be ignored"});return;}
+  const row=await prisma.bankTransaction.update({where:{id},data:{status:"IGNORED"}});
+  await audit(req,"UPDATE","BankTransaction",id,{status:"IGNORED"});
+  res.json(row);
+}));
+app.post("/api/transactions/:id/unignore",auth,asyncRoute(async(req,res)=>{
+  const id=routeParam(req,"id");
+  const transaction=await prisma.bankTransaction.findFirst({where:{id,organizationId:org(req)}});
+  if(!transaction){res.status(404).json({error:"Transaction not found"});return;}
+  if(transaction.status!=="IGNORED"){res.status(409).json({error:"Transaction is not ignored"});return;}
+  const row=await prisma.bankTransaction.update({where:{id},data:{status:"UNMATCHED"}});
+  await audit(req,"UPDATE","BankTransaction",id,{status:"UNMATCHED"});
+  res.json(row);
+}));
+app.delete("/api/transactions/:id",auth,asyncRoute(async(req,res)=>{
+  const id=routeParam(req,"id");
+  const transaction=await prisma.bankTransaction.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
+  if(!transaction){res.status(404).json({error:"Transaction not found"});return;}
+  if(transaction.payments.length){res.status(409).json({error:"A transaction with payment history cannot be deleted. Reversed and applied allocations are retained for audit."});return;}
+  await prisma.bankTransaction.delete({where:{id}});
+  await audit(req,"DELETE","BankTransaction",id);
+  res.status(204).end();
+}));
 app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
   const csv=z.object({csv:z.string().min(1).max(5_000_000)}).parse(req.body).csv;
   const records=parse(csv,{columns:true,skip_empty_lines:true,bom:true,trim:true,relax_column_count:false}) as Record<string,string>[];
@@ -761,7 +814,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2025"){res.status(404).json({error:"Record not found"});return;}
   if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==="P2034"){res.status(409).json({error:"A concurrent financial update occurred. Refresh and retry."});return;}
   const message=err instanceof Error?err.message:"Unexpected server error";
-  if(["Invoice not found","Payment not found","Transaction or invoice not found","Transaction not found in this workspace","Workspace not found","Invitation not found or expired","Pending invitation not found"].includes(message)){
+  if(["Invoice not found","Payment not found","Transaction or invoice not found","Transaction not found in this workspace","Transaction not found","Workspace not found","Invitation not found or expired","Pending invitation not found"].includes(message)){
     res.status(404).json({error:message});return;
   }
   if(message==="Invitation has already been accepted"||message==="An active invitation already exists for this email"){res.status(409).json({error:message});return;}
