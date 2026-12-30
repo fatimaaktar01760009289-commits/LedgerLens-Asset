@@ -18,5 +18,6 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY prisma ./prisma
 COPY index.html ./index.html
+COPY public ./public
 EXPOSE 3000
 CMD ["sh","-c","node dist/migrate.js && node dist/server.js"]
