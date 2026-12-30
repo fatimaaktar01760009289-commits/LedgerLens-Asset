@@ -118,6 +118,15 @@ async function register(email){
   r=await request('/api/invites/accept','POST',{token:inviteToken,password:'correct-horse-battery-staple'},secondCookie);assert.equal(r.response.status,201,JSON.stringify(r.data));
   secondCookie=r.response.headers.get('set-cookie').split(';')[0];
   r=await request('/api/me','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.role,'MEMBER');
+  r=await request('/api/auth/login','POST',{email:secondEmail,password:'correct-horse-battery-staple'},'');assert.equal(r.response.status,200);const secondOtherSessionCookie=r.response.headers.get('set-cookie').split(';')[0];
+  r=await request('/api/auth/change-password','POST',{currentPassword:'wrong-current-password',newPassword:'replacement-password-12345'},secondCookie);assert.equal(r.response.status,401,'Wrong current password must not change credentials');
+  r=await request('/api/auth/change-password','POST',{currentPassword:'correct-horse-battery-staple',newPassword:'replacement-password-12345'},secondCookie);assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.sessionsRevoked,true);
+  secondCookie=r.response.headers.get('set-cookie').split(';')[0];
+  r=await request('/api/me','GET',undefined,secondOtherSessionCookie);assert.equal(r.response.status,401,'Password change must revoke older sessions');
+  r=await request('/api/auth/login','POST',{email:secondEmail,password:'correct-horse-battery-staple'},'');assert.equal(r.response.status,401,'Old password must stop working after change');
+  r=await request('/api/auth/login','POST',{email:secondEmail,password:'replacement-password-12345'},'');assert.equal(r.response.status,200,'New password must authenticate');
+  secondCookie=r.response.headers.get('set-cookie').split(';')[0];
+
   r=await request('/api/invites/accept','POST',{token:inviteToken,password:'correct-horse-battery-staple'},secondCookie);assert.equal(r.response.status,404,'Invitation tokens are one-time use');
   r=await request('/api/org/members');assert.equal(r.response.status,200);assert.ok(r.data.some(m=>m.userId===secondUserId&&m.role==='MEMBER'));
   r=await request('/api/org/invites');assert.equal(r.response.status,200);assert.equal(r.data.length,0,'Accepted invitations must disappear from the pending list');
