@@ -78,10 +78,18 @@ $('registerForm').onsubmit=async e=>{
  try{
   if(state.inviteToken){
    authMessage('Accepting secure workspace invitation…');
-   await api('/api/invites/accept',{method:'POST',body:JSON.stringify({token:state.inviteToken,name:$('registerName').value.trim()||undefined,password:$('registerPassword').value})});
+   const accepted=await api('/api/invites/accept',{method:'POST',body:JSON.stringify({token:state.inviteToken,name:$('registerName').value.trim()||undefined,password:$('registerPassword').value})});
    state.inviteToken=null;state.inviteInfo=null;history.replaceState({},'',window.location.pathname);
    $('showLogin').hidden=false;$('showRegister').hidden=false;
-   await loadWorkspace();
+   if(accepted.authenticated){
+    await loadWorkspace();
+   }else{
+    authMode('login');
+    $('loginEmail').value=accepted.user.email;
+    $('loginPassword').value='';
+    authMessage('Invitation accepted for '+accepted.user.email+'. Sign in with the password you just created to enter '+accepted.workspace.name+'.');
+    $('loginPassword').focus();
+   }
   }else{
    authMessage('Creating secure workspace…');
    await api('/api/auth/register',{method:'POST',body:JSON.stringify({name:$('registerName').value.trim(),email:$('registerEmail').value.trim(),organizationName:$('registerOrg').value.trim(),password:$('registerPassword').value})});
