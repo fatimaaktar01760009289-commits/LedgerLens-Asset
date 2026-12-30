@@ -382,12 +382,13 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
     if (!invoice || invoice.status === "VOID") throw new Error("Invoice unavailable");
     const paid = invoice.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
     if (x.amount > Number(invoice.total)-paid+0.000001) throw new Error("Payment exceeds the outstanding balance");
-    let bankTx:null|{id:string;amount:Prisma.Decimal;currency:string}=null;
+    let bankTx:null|{id:string;amount:Prisma.Decimal;currency:string;status:TransactionStatus}=null;
     if(x.transactionId){
       bankTx=await tx.bankTransaction.findFirst({where:{id:x.transactionId,organizationId:org(req)}});
       if(!bankTx)throw new Error("Transaction not found in this workspace");
       if(Number(bankTx.amount)<=0)throw new Error("Only incoming transactions can be linked to invoice payments");
       if(bankTx.currency!==invoice.currency)throw new Error("Transaction and invoice currencies do not match");
+      if(bankTx.status==="IGNORED")throw new Error("Ignored transactions must be restored before applying payments");
       const linked=await tx.payment.findMany({where:{transactionId:bankTx.id,reversedAt:null}});
       const already=linked.reduce((sum,p)=>sum+Number(p.amount),0);
       if(x.amount>Number(bankTx.amount)-already+0.000001)throw new Error("Payment exceeds the remaining transaction amount");
@@ -621,6 +622,7 @@ app.post("/api/reconcile/:transactionId/:invoiceId", auth, asyncRoute(async (req
     if(!t||!i) throw new Error("Transaction or invoice not found");
     if(Number(t.amount)<=0) throw new Error("Only incoming positive transactions can be reconciled");
     if(t.currency!==i.currency) throw new Error("Transaction and invoice currencies do not match");
+    if(t.status==="IGNORED") throw new Error("Ignored transactions must be restored before reconciliation");
     if(i.status==="VOID") throw new Error("Invoice unavailable");
     const already=(await tx.payment.findMany({where:{transactionId:t.id,reversedAt:null}})).reduce((sum,p)=>sum+Number(p.amount),0);
     const paid=i.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
@@ -822,7 +824,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(message==="Existing account password is invalid"){res.status(401).json({error:"Invalid email or password"});return;}
   if(message==="Your name is required to create an account"){res.status(400).json({error:message});return;}
   if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"||message==="Voided invoices are locked; delete only if no payments remain"){res.status(409).json({error:message});return;}
-  const safe=["Invoice unavailable","Transaction or invoice not found","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
+  const safe=["Invoice unavailable","Transaction or invoice not found","Ignored transactions must be restored before applying payments","Ignored transactions must be restored before reconciliation","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
 });
 const port=Number(process.env.PORT??3000);
