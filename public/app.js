@@ -89,6 +89,25 @@ $('registerForm').onsubmit=async e=>{
   }
  }catch(err){authMessage(err.message,'error')}finally{b.disabled=false}
 };
+$('passwordChangeForm').onsubmit=async e=>{
+ e.preventDefault();
+ const currentPassword=$('currentPassword').value;
+ const newPassword=$('newPassword').value;
+ const confirmPassword=$('confirmNewPassword').value;
+ const message=$('passwordChangeMessage');
+ const button=$('changePassword');
+ if(newPassword!==confirmPassword){message.textContent='New passwords do not match.';return}
+ if(newPassword.length<12){message.textContent='Use at least 12 characters.';return}
+ button.disabled=true;message.textContent='Updating password and revoking other sessions…';
+ try{
+  await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({currentPassword,newPassword})});
+  $('passwordChangeForm').reset();
+  message.textContent='Password updated. Other active sessions have been signed out.';
+  message.style.color='var(--success,#16845b)';
+ }catch(error){
+  message.textContent=error.message;message.style.color='var(--danger,#b13e3e)';
+ }finally{button.disabled=false}
+};
 async function logout(){try{await api('/api/auth/logout',{method:'POST'})}catch{}state.invoices=[];state.transactions=[];state.customers=[];state.payments=[];state.user=null;state.workspace=null;state.inviteToken=null;state.inviteInfo=null;$('showLogin').hidden=false;$('showRegister').hidden=false;$('registerNameField').hidden=false;$('registerName').required=true;$('registerEmail').readOnly=false;$('registerOrgField').hidden=false;$('registerOrg').required=true;showSignedOut('You have signed out.')}
 $('signOut').onclick=logout;$('clearData').onclick=logout;
 $('workspaceSwitch').onchange=async()=>{try{await api('/api/org/switch',{method:'POST',body:JSON.stringify({organizationId:$('workspaceSwitch').value})});await loadWorkspace()}catch(e){alert(e.message)}};
