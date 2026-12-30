@@ -352,6 +352,7 @@ app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
     if(!existing)throw new Error("Invoice not found");
     const paid=existing.payments.filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
     if(existing.status==="VOID"&&Object.keys(x).some(key=>key!=="status"||x.status!=="VOID"))throw new Error("Voided invoices are locked; delete only if no payments remain");
+    if(x.status==="VOID"&&paid>0.005)throw new Error("Reverse all recorded payments before voiding this invoice");
     if(existing.status==="VOID"&&x.status!==undefined&&x.status!=="VOID")throw new Error("A voided invoice cannot be reactivated");
     if(existing.payments.length&&x.currency!==undefined&&x.currency!==existing.currency)throw new Error("Invoice currency cannot change after payments are recorded");
     if(nextTotal!==undefined&&nextTotal+0.000001<paid)throw new Error("Invoice total cannot be reduced below recorded payments");
@@ -836,7 +837,7 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   if(message==="Existing account password is invalid"){res.status(401).json({error:"Invalid email or password"});return;}
   if(message==="Your name is required to create an account"){res.status(400).json({error:message});return;}
   if(message==="Transaction is not ignored"||message==="A transaction with payment history cannot be ignored"||message.startsWith("Transactions with payment history")||message.startsWith("A transaction with payment history cannot be deleted")){res.status(409).json({error:message});return;}
-  if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"||message==="Voided invoices are locked; delete only if no payments remain"){res.status(409).json({error:message});return;}
+  if(message==="Invoice total cannot be reduced below recorded payments"||message==="Invoice total must equal its line items; update the line items and total together"||message==="Invoice currency cannot change after payments are recorded"||message==="A voided invoice cannot be reactivated"||message==="Voided invoices are locked; delete only if no payments remain"||message==="Reverse all recorded payments before voiding this invoice"){res.status(409).json({error:message});return;}
   const safe=["Invoice unavailable","Transaction or invoice not found","Ignored transactions must be restored before applying payments","Ignored transactions must be restored before reconciliation","Only incoming positive transactions can be reconciled","Payment exceeds remaining transaction amount","Payment exceeds invoice balance","Payment exceeds the outstanding balance","Transaction not found in this workspace","Transaction and invoice currencies do not match","Only incoming transactions can be linked to invoice payments"].includes(message)||/^(Backup|Invoice|Payment|Transaction)/.test(message);
   res.status(safe?400:500).json({error:safe?message:"Internal server error"});
 });
