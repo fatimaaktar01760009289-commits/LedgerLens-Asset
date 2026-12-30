@@ -61,7 +61,8 @@ async function register(email){
   r=await request('/api/invoices/'+invoiceId+'/payments','POST',{amount:1,paidAt:'2026-12-05'});assert.equal(r.response.status,400,'Overpayment must be blocked');
   const csv='date,description,amount,reference,currency\n2026-12-06,Other payment,12.50,BATCH-01,USD\n2026-12-06,Other payment,12.50,BATCH-01,USD';
   r=await request('/api/import/transactions','POST',{csv});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.created,1);assert.equal(r.data.duplicates.length,1);
-  r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.equal(r.data.invoiceCount,1);assert.equal(Number(r.data.outstanding),0);
+  r=await request('/api/invoices','POST',{number:'LL-EUR-001',customerId,issueDate:'2026-12-01',dueDate:'2027-01-15',total:45,lineItems:[{description:'Euro work',quantity:1,unitPrice:45}],currency:'EUR',status:'SENT'});assert.equal(r.response.status,201);
+  r=await request('/api/reports/summary');assert.equal(r.response.status,200);assert.ok(Array.isArray(r.data.currencies));const usdReport=r.data.currencies.find(x=>x.currency==='USD'),eurReport=r.data.currencies.find(x=>x.currency==='EUR');assert.ok(usdReport&&eurReport,'Report must separate USD and EUR rather than add them together');assert.equal(usdReport.invoiceCount,1);assert.equal(Number(usdReport.outstanding),0);assert.equal(Number(eurReport.outstanding),45);
   r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);assert.match(r.response.headers.get('content-type'),/text\/csv/);assert.match(r.data,/LL-TEST-001/);assert.ok(r.data.includes("'=1+1"),'CSV export must neutralize spreadsheet formula injection');
   r=await request('/api/export/transactions.csv');assert.equal(r.response.status,200);assert.ok((r.response.headers.get('content-type')||'').includes('text/csv'));
   assert.ok(r.data.includes("'=1+1"),'Transaction CSV export must neutralize spreadsheet formula injection');
