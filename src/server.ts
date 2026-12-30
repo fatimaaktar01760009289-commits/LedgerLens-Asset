@@ -322,32 +322,42 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
       return key?csvCell(row[key]):"";
     };
     const number=get("number","invoicenumber","invoice","id");
-    const customerName=get("customer","client","customername","clientname");
+    const customerName=get("customer","client","customername","clientname","name");
     const rawTotal=get("total","amount","invoiceamount").replace(/[$,]/g,"");
     const total=Number(rawTotal);
     const issueRaw=get("issuedate","date","created");
     const dueRaw=get("duedate","due");
     const notes=get("notes");
     const description=get("description","item","service")||notes||"Imported invoice line";
+    const email=get("email");
+    const phone=get("phone");
+    const quantityRaw=get("quantity","qty");
+    const priceRaw=get("unitprice","price","rate");
+    const quantity=quantityRaw?Number(quantityRaw):1;
+    const unitPrice=priceRaw?Number(priceRaw):total;
     const currency=(get("currency")||workspace.baseCurrency||"USD").toUpperCase();
     const issueDate=issueRaw?new Date(issueRaw):new Date();
     const dueDate=dueRaw?new Date(dueRaw):null;
     if(!number||number.length>80||!customerName||customerName.length>160||
        !Number.isFinite(total)||total<=0||total>999999999999||
        Math.abs(total*100-Math.round(total*100))>0.0000001||
+       !Number.isFinite(quantity)||quantity<=0||quantity>1000000||Math.abs(quantity*1000-Math.round(quantity*1000))>0.0000001||
+       !Number.isFinite(unitPrice)||unitPrice<=0||unitPrice>999999999999||Math.abs(unitPrice*100-Math.round(unitPrice*100))>0.0000001||
+       Math.abs(Math.round(quantity*unitPrice*100)/100-total)>0.005||
+       (email!==""&&!z.string().email().safeParse(email).success)||
        !Number.isFinite(issueDate.getTime())||(dueDate&&!Number.isFinite(dueDate.getTime()))||
        !/^[A-Z]{3}$/.test(currency)||notes.length>4000||!description||description.length>250){
-      rejected.push({row:index+2,reason:"Missing or invalid invoice number, customer, date, currency, amount or description"});
+      rejected.push({row:index+2,reason:"Missing or invalid invoice number, customer, date, currency, amount, quantity, price, email or description"});
       continue;
     }
     try{
       const invoice=await prisma.$transaction(async tx=>{
         let customer=await tx.customer.findFirst({where:{organizationId:org(req),name:{equals:customerName,mode:"insensitive"}}});
-        if(!customer)customer=await tx.customer.create({data:{organizationId:org(req),name:customerName}});
+        if(!customer)customer=await tx.customer.create({data:{organizationId:org(req),name:customerName,email:email||null,phone:phone||null}});
         return tx.invoice.create({data:{
           organizationId:org(req),customerId:customer.id,number,issueDate,dueDate,
           currency,total:new Prisma.Decimal(total),notes:notes||null,status:"SENT",
-          lineItems:{create:[{description,quantity:new Prisma.Decimal(1),unitPrice:new Prisma.Decimal(total),lineTotal:new Prisma.Decimal(total)}]}
+          lineItems:{create:[{description,quantity:new Prisma.Decimal(quantity),unitPrice:new Prisma.Decimal(unitPrice),lineTotal:new Prisma.Decimal(total)}]}
         }});
       });
       created.push(invoice.id);
