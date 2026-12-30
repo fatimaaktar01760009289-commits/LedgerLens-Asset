@@ -305,17 +305,17 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
   });
   const backup=z.object({
     format:z.literal("ledgerlens-backup-v1"),
-    customers:z.array(item).max(20000),
+    customers:z.array(item).max(10000),
     invoices:z.array(z.object({
       id:z.string().min(1),customerId:z.string().nullable().optional(),number:z.string().min(1).max(80),
       issueDate:z.coerce.date(),dueDate:z.coerce.date().nullable().optional(),currency:z.string().length(3),
-      total:z.union([z.string(),z.number()]),notes:z.string().nullable().optional(),status:z.enum(["DRAFT","SENT","PARTIAL","PAID","OVERDUE","VOID"])
-    })).max(50000),
+      total:z.coerce.number().finite().positive().max(999999999999),notes:z.string().nullable().optional(),status:z.enum(["DRAFT","SENT","PARTIAL","PAID","OVERDUE","VOID"])
+    } )).max(10000),
     transactions:z.array(z.object({
       id:z.string().min(1),fingerprint:z.string().min(1),externalRef:z.string().nullable().optional(),
       date:z.coerce.date(),description:z.string().min(1),amount:z.union([z.string(),z.number()]),
       currency:z.string().length(3),rawData:z.unknown().nullable().optional()
-    })).max(100000),
+    } )).max(10000),
     payments:z.array(z.object({
       id:z.string().min(1),invoiceId:z.string().min(1),transactionId:z.string().nullable().optional(),
       amount:z.union([z.string(),z.number()]),paidAt:z.coerce.date(),note:z.string().nullable().optional()
@@ -325,11 +325,11 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
   if(customerIds.size!==backup.customers.length||invoiceIds.size!==backup.invoices.length||transactionIds.size!==backup.transactions.length) throw new Error("Backup contains duplicate record IDs");
   for(const i of backup.invoices) if(i.customerId && !customerIds.has(i.customerId)) throw new Error("Backup invoice references an unknown customer");
   for(const p of backup.payments) if(!invoiceIds.has(p.invoiceId)||(p.transactionId&&!transactionIds.has(p.transactionId))) throw new Error("Backup payment references an unknown record");
-  const invoiceTotals=new Map(backup.invoices.map(i=>[i.id,Number(i.total)]));
-  const transactionTotals=new Map(backup.transactions.map(t=>[t.id,Number(t.amount)]));
+  const invoiceTotals=new Map<string,number>(backup.invoices.map(i=>[i.id,Number(i.total)] as const));
+  const transactionTotals=new Map<string,number>(backup.transactions.map(t=>[t.id,Number(t.amount)] as const));
   const paidTotals=new Map<string,number>(),matchedTotals=new Map<string,number>();
-  const invoicesById=new Map(backup.invoices.map(i=>[i.id,i]));
-  const transactionsById=new Map(backup.transactions.map(t=>[t.id,t]));
+  const invoicesById=new Map<string,typeof backup.invoices[number]>(backup.invoices.map(i=>[i.id,i] as const));
+  const transactionsById=new Map<string,typeof backup.transactions[number]>(backup.transactions.map(t=>[t.id,t] as const));
   for(const p of backup.payments){
     const value=Number(p.amount);
     if(!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.0000001)throw new Error("Backup contains an invalid payment amount");
@@ -355,7 +355,7 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     for(const p of backup.payments){await tx.payment.create({data:{organizationId,invoiceId:invoicesMap.get(p.invoiceId)!,transactionId:p.transactionId?transactionsMap.get(p.transactionId):null,amount:new Prisma.Decimal(p.amount),paidAt:p.paidAt,note:p.note??null}});}
     for(const i of backup.invoices) await recalcInvoice(tx,organizationId,invoicesMap.get(i.id)!);
     return {customers:customersMap.size,invoices:invoicesMap.size,transactions:transactionsMap.size,payments:backup.payments.length};
-  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:120000,maxWait:10000});
   await audit(req,"BACKUP_RESTORED","Workspace",org(req),result as Prisma.InputJsonValue);
   res.json({restored:true,...result});
 }));
