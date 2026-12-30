@@ -98,7 +98,7 @@ node dist/migrate.js
 npm test
 ```
 
-The GitHub Actions workflow runs TypeScript checks, build, migrations and PostgreSQL-backed HTTP integration tests. A passing pipeline is necessary but not a substitute for production staging, browser-device testing, security review, load testing, accounting validation or a recovery drill.
+The GitHub Actions workflow runs TypeScript checks, build, fresh/repeated migrations, a populated legacy-database upgrade test (including raw CSV data redaction), a pruned Docker runtime boot, and PostgreSQL-backed HTTP integration tests. It also publishes a production-only CycloneDX SBOM and dependency-audit evidence as a 30-day CI artifact. A passing pipeline is necessary but not a substitute for production staging, browser-device testing, security review, load testing, accounting validation or a recovery drill.
 
 ## Data model and API
 
