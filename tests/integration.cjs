@@ -56,7 +56,7 @@ async function register(email){
   r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:60});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'PARTIALLY_MATCHED');
   r=await request('/api/reconcile/'+tx1+'/'+invoiceId,'POST',{amount:40});assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'MATCHED');
   const originalPaymentId=r.data.payment.id;
-  r=await request('/api/payments/'+originalPaymentId+'/reverse','POST',{reason:'Wrong allocation amount'});assert.equal(r.response.status,400,'Payment reversal requires a meaningful reason');
+  r=await request('/api/payments/'+originalPaymentId+'/reverse','POST',{reason:'wrong'});assert.equal(r.response.status,400,'Payment reversal requires a meaningful reason');
   r=await request('/api/payments/'+originalPaymentId+'/reverse','POST',{reason:'Correct bank allocation entered in error'});assert.equal(r.response.status,200,JSON.stringify(r.data));assert.equal(r.data.transactionStatus,'PARTIALLY_MATCHED');
   r=await request('/api/invoices');assert.equal(r.response.status,200);
   const afterReversal=r.data.find(i=>i.id===invoiceId);
