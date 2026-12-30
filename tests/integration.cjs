@@ -180,7 +180,7 @@ async function register(email){
   secondCookie=r.response.headers.get('set-cookie').split(';')[0];
   r=await request('/api/me','GET',undefined,secondOtherSessionCookie);assert.equal(r.response.status,401,'Password change must revoke older sessions');
   r=await request('/api/auth/login','POST',{email:secondEmail,password:'correct-horse-battery-staple'},'');assert.equal(r.response.status,401,'Old password must stop working after change');
-  r=await request('/api/auth/login','POST',{email:secondEmail,password:'replacement-password-12345'},'');assert.equal(r.response.status,200,'New password must authenticate');
+  r=await request('/api/auth/login','POST',{email:secondEmail,password:'replacement-password-12345',organizationId:firstWorkspaceId},'');assert.equal(r.response.status,200,'New password must authenticate in the invited workspace');assert.equal(r.data.organizationId,firstWorkspaceId);
   secondCookie=r.response.headers.get('set-cookie').split(';')[0];
 
   r=await request('/api/invites/accept','POST',{token:inviteToken,password:'correct-horse-battery-staple'},secondCookie);assert.equal(r.response.status,404,'Invitation tokens are one-time use');
@@ -228,9 +228,9 @@ async function register(email){
   await dbPool.query('UPDATE "OrganizationInvite" SET "expiresAt"=now()-interval \'1 minute\' WHERE "id"=$1',[r.data.id]);
   r=await request('/api/invites/'+expiringToken);assert.equal(r.response.status,404,'Expired invitation links must stop working');
   r=await request('/api/invites/accept','POST',{token:expiringToken,name:'Expired User',password:'new-invite-password-12345'});assert.equal(r.response.status,404);
-  r=await request('/api/org/invites','POST',{email:expiringEmail,role:'MEMBER'});assert.equal(r.response.status,201,'Expired pending invitations should be replaceable');const refreshedInviteToken=new URL(r.data.inviteUrl).searchParams.get('invite');
+  r=await request('/api/org/invites','POST',{email:expiringEmail,role:'MEMBER'});assert.equal(r.response.status,201,'Expired pending invitations should be replaceable');const refreshedInviteId=r.data.id,refreshedInviteToken=new URL(r.data.inviteUrl).searchParams.get('invite');
   r=await request('/api/invites/'+refreshedInviteToken);assert.equal(r.response.status,200);
-  r=await request('/api/org/invites/'+r.data.id,'DELETE');assert.equal(r.response.status,204);
+  r=await request('/api/org/invites/'+refreshedInviteId,'DELETE');assert.equal(r.response.status,204);
   r=await request('/api/org/invites','POST',{email:'admin-invite-'+Date.now()+'@example.test',role:'ADMIN'},secondCookie);assert.equal(r.response.status,403,'Members cannot create workspace invitations');
   r=await request('/api/org/invites','POST',{email:'member-invite-'+Date.now()+'@example.test',role:'MEMBER'},secondCookie);assert.equal(r.response.status,403,'Members cannot invite new users');
   r=await request('/api/org/switch','POST',{organizationId:firstWorkspaceId},secondCookie);assert.equal(r.response.status,200);
