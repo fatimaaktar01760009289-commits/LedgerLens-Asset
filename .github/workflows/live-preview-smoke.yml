@@ -13,7 +13,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify deployed preview
+      - name: Verify deployed preview API and source assets
         env:
           PREVIEW_URL: https://ledgerlens-fullstack-preview.onrender.com
         run: node tests/live-smoke.cjs
+      - name: Install Chromium for actual WebGL browser verification
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Render the real 3D scene in Chromium
+        env:
+          PREVIEW_URL: https://ledgerlens-fullstack-preview.onrender.com
+        run: node tests/live-browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ledgerlens-live-preview-browser
+          path: ledgerlens-live-preview.png
+          if-no-files-found: ignore
+          retention-days: 7
