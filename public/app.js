@@ -126,7 +126,8 @@ function invoiceRows(list){
  const names=(i.lineItems||[]).map(x=>x.description).filter(Boolean);
  const detail=names.slice(0,2).join(' · ')+(names.length>2?' +'+(names.length-2)+' more':'');
  const voidAction=st==='Void'?'':'<button class="danger" data-void="'+esc(i.id)+'">Void</button>';
- return'<tr><td><strong>'+esc(i.number)+'</strong>'+(detail?'<small class="muted" style="display:block;max-width:180px;white-space:normal">'+esc(detail)+'</small>':'')+'</td><td>'+esc(i.customer?.name||'—')+'</td><td>'+esc(due)+'</td><td>'+money(i.total)+'</td><td>'+money(paid(i))+'</td><td>'+money(balance(i))+'</td><td><span class="pill '+esc(st)+'">'+esc(st)+'</span></td><td><div class="actions"><button class="secondary" data-print="'+esc(i.id)+'">Print / PDF</button><button class="secondary" data-edit="'+esc(i.id)+'">Edit</button><button class="secondary" data-pay="'+esc(i.id)+'" '+(st==='Void'?'disabled':'')+'>Add payment</button>'+voidAction+'<button class="danger" data-del="'+esc(i.id)+'">Delete</button></div></td></tr>';
+ const paymentHistory=(i.payments||[]).length?'<details class="payment-history"><summary>'+i.payments.length+' payment record(s) · '+money(paid(i))+'</summary>'+(i.payments||[]).map(p=>'<div class="payment-history-row"><span>'+esc(new Date(p.paidAt).toLocaleDateString())+' · '+money(p.amount)+' · '+(p.transaction?'Bank: '+esc(p.transaction.externalRef||p.transaction.description):'Manual entry')+'</span>'+(state.role==='OWNER'||state.role==='ADMIN'?'<button class="danger" data-reverse-payment="'+esc(p.id)+'">Reverse</button>':'')+'</div>').join('')+'</details>':'';
+ return'<tr><td><strong>'+esc(i.number)+'</strong>'+(detail?'<small class="muted" style="display:block;max-width:180px;white-space:normal">'+esc(detail)+'</small>':'')+paymentHistory+'</td><td>'+esc(i.customer?.name||'—')+'</td><td>'+esc(due)+'</td><td>'+money(i.total)+'</td><td>'+money(paid(i))+'</td><td>'+money(balance(i))+'</td><td><span class="pill '+esc(st)+'">'+esc(st)+'</span></td><td><div class="actions"><button class="secondary" data-print="'+esc(i.id)+'">Print / PDF</button><button class="secondary" data-edit="'+esc(i.id)+'">Edit</button><button class="secondary" data-pay="'+esc(i.id)+'" '+(st==='Void'?'disabled':'')+'>Add payment</button>'+voidAction+'<button class="danger" data-del="'+esc(i.id)+'">Delete</button></div></td></tr>';
  }).join('')+'</tbody></table>';
 }
 function renderCustomers(){
@@ -192,6 +193,14 @@ function bindTables(){
  document.querySelectorAll('[data-void]').forEach(b=>b.onclick=async()=>{
   if(!confirm('Void this invoice? Its payment history will remain in the audit record and it will no longer accept payments.'))return;
   try{await api('/api/invoices/'+encodeURIComponent(b.dataset.void),{method:'PATCH',body:JSON.stringify({status:'VOID'})});await refresh()}catch(e){alert(e.message)}
+ });
+ document.querySelectorAll('[data-reverse-payment]').forEach(b=>b.onclick=async()=>{
+  const reason=prompt('Reason for reversing this payment (at least 10 characters). This action is recorded in the audit trail.');
+  if(reason===null)return;
+  if(reason.trim().length<10)return alert('Enter a reason of at least 10 characters.');
+  if(!confirm('Reverse this payment allocation? The invoice balance will increase and the bank transaction will become partially matched or unmatched.'))return;
+  try{await api('/api/payments/'+encodeURIComponent(b.dataset.reversePayment)+'/reverse',{method:'POST',body:JSON.stringify({reason:reason.trim()})});await refresh()}
+  catch(error){alert(error.message)}
  });
  document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{
   const invoice=state.invoices.find(i=>i.id===b.dataset.pay);if(!invoice)return;
