@@ -284,7 +284,7 @@ function download(name,blob,type){
  const data=blob instanceof Blob?blob:new Blob([blob],{type:type||'application/octet-stream'});
  const url=URL.createObjectURL(data),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
-function cell(v){const raw=String(v??''),safe=/^[\\t\\r ]*[=+\\-@]/.test(raw)?"'"+raw:raw;return'"'+safe.replace(/"/g,'""')+'"'}
+function cell(v){const raw=String(v??''),safe=/^\s*[-+=@]/.test(raw)?"'"+raw:raw;return'"'+safe.replace(/"/g,'""')+'"'}
 $('exportInv').onclick=async()=>{
  try{const res=await fetch('/api/export/invoices.csv',{credentials:'same-origin'});if(!res.ok)throw new Error('Invoice export failed.');download('ledgerlens-invoices.csv',await res.blob())}catch(err){alert(err.message)}
 };
