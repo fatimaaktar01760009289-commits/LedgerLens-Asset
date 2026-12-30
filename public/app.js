@@ -266,7 +266,10 @@ function cell(v){const raw=String(v??''),safe=/^\s*[-+=@]/.test(raw)?"'"+raw:raw
 $('exportInv').onclick=async()=>{
  try{const res=await fetch('/api/export/invoices.csv',{credentials:'same-origin'});if(!res.ok)throw new Error('Invoice export failed.');download('ledgerlens-invoices.csv',await res.blob())}catch(err){alert(err.message)}
 };
-$('exportTx').onclick=()=>download('ledgerlens-transactions.csv',[['date','description','amount','reference'],...state.transactions.map(t=>[new Date(t.date).toISOString().slice(0,10),t.description,t.amount,t.externalRef])].map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+$('exportTx').onclick=async()=>{
+ try{const response=await fetch('/api/export/transactions.csv',{credentials:'same-origin'});if(!response.ok)throw new Error('Transaction export failed.');download('ledgerlens-transactions.csv',await response.blob())}
+ catch(error){alert(error.message)}
+};
 async function backup(){
  try{const data=await api('/api/backup');download('ledgerlens-backup-'+today()+'.json',JSON.stringify(data,null,2),'application/json')}catch(err){alert(err.message)}
 }
