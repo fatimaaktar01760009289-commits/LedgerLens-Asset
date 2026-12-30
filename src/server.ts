@@ -334,23 +334,31 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     customers:z.array(item).max(10000),
     invoices:z.array(z.object({
       id:z.string().min(1),customerId:z.string().nullable().optional(),number:z.string().min(1).max(80),
-      issueDate:z.coerce.date(),dueDate:z.coerce.date().nullable().optional(),currency:z.string().length(3),
+      issueDate:z.coerce.date(),dueDate:z.coerce.date().nullable().optional(),currency:z.string().regex(/^[A-Z]{3}$/),
       total:z.coerce.number().finite().positive().max(999999999999),notes:z.string().nullable().optional(),status:z.enum(["DRAFT","SENT","PARTIAL","PAID","OVERDUE","VOID"]),
       lineItems:z.array(z.object({id:z.string().optional(),description:z.string().min(1).max(250),quantity:z.coerce.number().positive().max(1000000),unitPrice:z.coerce.number().positive().max(999999999999),lineTotal:z.coerce.number().positive().max(999999999999)})).max(100).optional()
     } )).max(10000),
     transactions:z.array(z.object({
       id:z.string().min(1),fingerprint:z.string().min(1),externalRef:z.string().nullable().optional(),
-      date:z.coerce.date(),description:z.string().min(1),amount:z.union([z.string(),z.number()]),
-      currency:z.string().length(3),rawData:z.unknown().nullable().optional()
+      date:z.coerce.date(),description:z.string().min(1),amount:z.coerce.number().finite().refine(v=>v!==0&&Math.abs(v*100-Math.round(v*100))<0.0000001),
+      currency:z.string().regex(/^[A-Z]{3}$/),rawData:z.unknown().nullable().optional()
     } )).max(10000),
     payments:z.array(z.object({
       id:z.string().min(1),invoiceId:z.string().min(1),transactionId:z.string().nullable().optional(),
-      amount:z.union([z.string(),z.number()]),paidAt:z.coerce.date(),note:z.string().nullable().optional()
+      amount:z.coerce.number().positive().finite().refine(v=>Math.abs(v*100-Math.round(v*100))<0.0000001),paidAt:z.coerce.date(),note:z.string().nullable().optional()
     })).max(100000)
   }).parse(req.body);
   const customerIds=new Set(backup.customers.map(x=>x.id)), invoiceIds=new Set(backup.invoices.map(x=>x.id)), transactionIds=new Set(backup.transactions.map(x=>x.id));
   if(customerIds.size!==backup.customers.length||invoiceIds.size!==backup.invoices.length||transactionIds.size!==backup.transactions.length) throw new Error("Backup contains duplicate record IDs");
-  for(const i of backup.invoices) if(i.customerId && !customerIds.has(i.customerId)) throw new Error("Backup invoice references an unknown customer");
+  for(const i of backup.invoices){
+    if(i.customerId && !customerIds.has(i.customerId)) throw new Error("Backup invoice references an unknown customer");
+    const rows=i.lineItems??[];
+    for(const item of rows){
+      const expected=Math.round(Number(item.quantity)*Number(item.unitPrice)*100)/100;
+      if(!Number.isFinite(expected)||expected<=0||Math.abs(expected-Number(item.lineTotal))>0.005)throw new Error("Backup invoice line item total is invalid");
+    }
+    if(rows.length&&Math.abs(rows.reduce((sum,item)=>sum+Number(item.lineTotal),0)-Number(i.total))>0.005)throw new Error("Backup invoice line items do not equal the invoice total");
+  }
   for(const p of backup.payments) if(!invoiceIds.has(p.invoiceId)||(p.transactionId&&!transactionIds.has(p.transactionId))) throw new Error("Backup payment references an unknown record");
   const invoiceTotals=new Map<string,number>(backup.invoices.map(i=>[i.id,Number(i.total)] as const));
   const transactionTotals=new Map<string,number>(backup.transactions.map(t=>[t.id,Number(t.amount)] as const));
@@ -380,8 +388,6 @@ app.post("/api/backup/restore",auth,adminOnly,asyncRoute(async(req,res)=>{
     for(const t of backup.transactions){const row=await tx.bankTransaction.create({data:{organizationId,fingerprint:t.fingerprint,externalRef:t.externalRef??null,date:t.date,description:t.description,amount:new Prisma.Decimal(t.amount),currency:t.currency,rawData:t.rawData as Prisma.InputJsonValue??Prisma.JsonNull}});transactionsMap.set(t.id,row.id);}
     for(const i of backup.invoices){
       const rows=i.lineItems??[];
-      const lineSum=rows.reduce((sum,item)=>sum+Number(item.lineTotal),0);
-      if(rows.length&&Math.abs(lineSum-Number(i.total))>0.005)throw new Error("Backup invoice line items do not equal the invoice total");
       const row=await tx.invoice.create({data:{organizationId,customerId:i.customerId?customersMap.get(i.customerId):null,number:i.number,issueDate:i.issueDate,dueDate:i.dueDate??null,currency:i.currency,total:new Prisma.Decimal(i.total),notes:i.notes??null,status:i.status,lineItems:{create:rows.map(item=>({description:item.description,quantity:new Prisma.Decimal(item.quantity),unitPrice:new Prisma.Decimal(item.unitPrice),lineTotal:new Prisma.Decimal(item.lineTotal)}))}}});
       invoicesMap.set(i.id,row.id);
     }
