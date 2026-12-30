@@ -171,17 +171,18 @@ app.post("/api/invoices", auth, asyncRoute(async (req, res) => {
 }));
 app.patch("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const x = invoiceInput.partial().parse(req.body);
-  const existing=await prisma.invoice.findFirst({where:{id:routeParam(req,"id"),organizationId:org(req)},include:{payments:true}});
-  if(!existing){res.status(404).json({error:"Invoice not found"});return;}
-  if(x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
-  const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
-  if(x.total!==undefined&&x.total+0.000001<paid){res.status(409).json({error:"Invoice total cannot be reduced below recorded payments"});return;}
+  const id=routeParam(req,"id");
+  if (x.customerId && !await prisma.customer.findFirst({ where: { id: x.customerId, organizationId: org(req) } })) { res.status(400).json({ error: "Customer does not belong to this workspace" }); return; }
   const row=await prisma.$transaction(async tx=>{
+    const existing=await tx.invoice.findFirst({where:{id,organizationId:org(req)},include:{payments:true}});
+    if(!existing)throw new Error("Invoice not found");
+    const paid=existing.payments.reduce((sum,p)=>sum+Number(p.amount),0);
+    if(x.total!==undefined&&x.total+0.000001<paid)throw new Error("Invoice total cannot be reduced below recorded payments");
     await tx.invoice.update({where:{id:existing.id},data:{...x,total:x.total===undefined?undefined:new Prisma.Decimal(x.total)}});
     return recalcInvoice(tx,org(req),existing.id);
-  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
-  await audit(req, "UPDATE", "Invoice", existing.id);
-  res.json({...existing,...x,...row,id:existing.id});
+  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:15000});
+  await audit(req, "UPDATE", "Invoice", id);
+  res.json({id,...x,...row});
 }));
 app.delete("/api/invoices/:id", auth, asyncRoute(async (req, res) => {
   const row = await prisma.invoice.findFirst({ where: { id: routeParam(req,"id"), organizationId: org(req) }, include: { payments: true } });
