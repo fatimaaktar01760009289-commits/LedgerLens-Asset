@@ -27,6 +27,10 @@ LedgerLens does not connect directly to bank accounts, initiate transfers, proce
 
 The checked-in render.yaml describes a separate Docker web service and private PostgreSQL connection on Render Free plans in Singapore. The current repository's existing static site is not converted or destroyed. The free Postgres preview expires 30 days after creation (29 January 2027 for the currently provisioned preview database), and the free web service can sleep when idle. It is for short-term workflow review only, not for real customer financial data, durable backups, uptime commitments or production launch. No paid plan is selected by this Blueprint. A first Blueprint sync must be reviewed and approved in Render before the service is created. For ongoing commercial operation, deploy on buyer-controlled infrastructure or select appropriately sized paid infrastructure after reviewing current costs and retention requirements.
 
+## Release notes
+
+- [Engineering release notes: current feature scope, CI evidence and known limits](docs/RELEASE_NOTES.md)
+
 ## Run locally with Docker
 
 Requirements: Docker Engine and Docker Compose v2.
