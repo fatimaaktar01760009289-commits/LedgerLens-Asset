@@ -45,6 +45,8 @@ jobs:
       - run: npm run build
       - run: node dist/migrate.js
       - run: node dist/migrate.js
+      - name: Verify upgrades from the original populated schema
+        run: node tests/migration-upgrade.cjs
       - name: Build and smoke-test the pruned production Docker image
         run: |
           set -euo pipefail
