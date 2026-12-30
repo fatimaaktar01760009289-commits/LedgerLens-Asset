@@ -76,6 +76,7 @@ async function register(email){
   assert.equal(r.response.status,201);const voidInvoiceId=r.data.id;
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'VOID'});assert.equal(r.response.status,200);
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'SENT'});assert.equal(r.response.status,409,'Voided invoices cannot be reactivated');
+  r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{notes:'This record must remain frozen'});assert.equal(r.response.status,409,'Voided invoice content must be locked');
   r=await request('/api/invoices/'+voidInvoiceId+'/payments','POST',{amount:5,paidAt:'2026-12-08'});assert.equal(r.response.status,400,'Voided invoices cannot accept payments');
   r=await request('/api/invoices/'+voidInvoiceId,'DELETE');assert.equal(r.response.status,204,'Void invoice with no payments can be removed');
   const invoiceCsv=['number,customer,issueDate,dueDate,total,notes,currency,quantity,unitPrice,email,phone','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Consulting,USD,2,25,csv@example.test,+15551112222','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Duplicate,USD,2,25,,',',Missing Number,2026-12-08,,0,Invalid,USD,,,,'].join('\n');
@@ -113,6 +114,11 @@ async function register(email){
   r=await request('/api/org/switch','POST',{organizationId:firstWorkspaceId},secondCookie);assert.equal(r.response.status,200);
   r=await request('/api/invoices','GET',undefined,secondCookie);assert.equal(r.response.status,200);assert.equal(r.data.length,4,'Authorized member should see all workspace invoices');assert.ok(r.data.some(i=>i.number==='LL-TEST-001'));
   r=await request('/api/audit','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not read admin audit data');
+  const memberInvoice=r=await request('/api/invoices','GET',undefined,secondCookie);
+  const memberPaidInvoice=memberInvoice.data.find(i=>i.number==='LL-TEST-001');
+  assert.ok(memberPaidInvoice&&memberPaidInvoice.payments.length>0);
+  r=await request('/api/payments/'+memberPaidInvoice.payments[0].id+'/reverse','POST',{reason:'Member role must not reverse payments'},secondCookie);
+  assert.equal(r.response.status,403,'MEMBER role must not reverse a recorded payment');
   r=await request('/api/backup','GET',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not export workspace backup');
   r=await request('/api/org','PATCH',{name:'Unauthorized workspace edit',baseCurrency:'USD'},secondCookie);assert.equal(r.response.status,403,'Member role must not change workspace settings');
   r=await request('/api/org/members/'+firstUserId,'DELETE',undefined,secondCookie);assert.equal(r.response.status,403,'Member role must not remove workspace users');
