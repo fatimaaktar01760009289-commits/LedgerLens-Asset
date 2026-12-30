@@ -31,6 +31,18 @@ CREATE TABLE "Invoice" (
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL,
   CONSTRAINT "Invoice_pkey" PRIMARY KEY ("id")
 );
+CREATE TABLE "InvoiceLineItem" (
+  "id" TEXT NOT NULL,
+  "invoiceId" TEXT NOT NULL,
+  "description" TEXT NOT NULL,
+  "quantity" DECIMAL(12,3) NOT NULL,
+  "unitPrice" DECIMAL(18,2) NOT NULL,
+  "lineTotal" DECIMAL(18,2) NOT NULL,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "InvoiceLineItem_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX "InvoiceLineItem_invoiceId_idx" ON "InvoiceLineItem"("invoiceId");
+ALTER TABLE "InvoiceLineItem" ADD CONSTRAINT "InvoiceLineItem_invoiceId_fkey" FOREIGN KEY ("invoiceId") REFERENCES "Invoice"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 CREATE TABLE "BankTransaction" (
   "id" TEXT NOT NULL, "organizationId" TEXT NOT NULL, "fingerprint" TEXT NOT NULL, "externalRef" TEXT,
   "date" TIMESTAMP(3) NOT NULL, "description" TEXT NOT NULL, "amount" DECIMAL(18,2) NOT NULL,
