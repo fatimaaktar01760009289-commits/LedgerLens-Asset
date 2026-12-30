@@ -306,6 +306,57 @@ app.post("/api/transactions", auth, asyncRoute(async (req, res) => {
   const row = await prisma.bankTransaction.create({ data: { ...x, organizationId: org(req), fingerprint: fp, amount: new Prisma.Decimal(x.amount) } });
   await audit(req, "CREATE", "BankTransaction", row.id); res.status(201).json(row);
 }));
+app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
+  const csv=z.object({csv:z.string().min(1).max(5_000_000)}).parse(req.body).csv;
+  const records=parse(csv,{columns:true,skip_empty_lines:true,bom:true,trim:true,relax_column_count:false}) as Record<string,string>[];
+  if(records.length>10000){res.status(413).json({error:"CSV exceeds 10,000 rows"});return;}
+  const workspace=await prisma.organization.findUnique({where:{id:org(req)},select:{baseCurrency:true}});
+  if(!workspace)throw new Error("Workspace not found");
+  const created:string[]=[],duplicates:number[]=[],rejected:{row:number;reason:string}[]=[];
+  for(let index=0;index<records.length;index++){
+    const row=records[index]!;
+    const get=(...names:string[])=>{
+      const key=Object.keys(row).find(k=>names.includes(k.toLowerCase().replace(/[ _-]/g,"")));
+      return key?csvCell(row[key]):"";
+    };
+    const number=get("number","invoicenumber","invoice","id");
+    const customerName=get("customer","client","customername","clientname");
+    const rawTotal=get("total","amount","invoiceamount").replace(/[$,]/g,"");
+    const total=Number(rawTotal);
+    const issueRaw=get("issuedate","date","created");
+    const dueRaw=get("duedate","due");
+    const notes=get("notes");
+    const description=get("description","item","service")||notes||"Imported invoice line";
+    const currency=(get("currency")||workspace.baseCurrency||"USD").toUpperCase();
+    const issueDate=issueRaw?new Date(issueRaw):new Date();
+    const dueDate=dueRaw?new Date(dueRaw):null;
+    if(!number||number.length>80||!customerName||customerName.length>160||
+       !Number.isFinite(total)||total<=0||total>999999999999||
+       Math.abs(total*100-Math.round(total*100))>0.0000001||
+       !Number.isFinite(issueDate.getTime())||(dueDate&&!Number.isFinite(dueDate.getTime()))||
+       !/^[A-Z]{3}$/.test(currency)||notes.length>4000||!description||description.length>250){
+      rejected.push({row:index+2,reason:"Missing or invalid invoice number, customer, date, currency, amount or description"});
+      continue;
+    }
+    try{
+      const invoice=await prisma.$transaction(async tx=>{
+        let customer=await tx.customer.findFirst({where:{organizationId:org(req),name:{equals:customerName,mode:"insensitive"}}});
+        if(!customer)customer=await tx.customer.create({data:{organizationId:org(req),name:customerName}});
+        return tx.invoice.create({data:{
+          organizationId:org(req),customerId:customer.id,number,issueDate,dueDate,
+          currency,total:new Prisma.Decimal(total),notes:notes||null,status:"SENT",
+          lineItems:{create:[{description,quantity:new Prisma.Decimal(1),unitPrice:new Prisma.Decimal(total),lineTotal:new Prisma.Decimal(total)}]}
+        }});
+      });
+      created.push(invoice.id);
+    }catch(error){
+      if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==="P2002")duplicates.push(index+2);
+      else throw error;
+    }
+  }
+  await audit(req,"IMPORT","Invoice",undefined,{created:created.length,duplicates:duplicates.length,rejected:rejected.length});
+  res.status(201).json({created:created.length,duplicates,rejected});
+}));
 app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
   const raw = z.object({ csv: z.string().min(1).max(5_000_000) }).parse(req.body).csv;
   const records = parse(raw, { columns: true, skip_empty_lines: true, bom: true, trim: true, relax_column_count: false }) as Record<string,string>[];
