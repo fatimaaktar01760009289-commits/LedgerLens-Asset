@@ -14,7 +14,14 @@ let browser;
   });
   const page=await context.newPage();
   page.on('pageerror',error=>failures.push(error.message));
-  page.on('dialog',dialog=>dialog.dismiss().catch(()=>{}));
+  let expectedDialogHandler=null;
+  page.on('dialog',async dialog=>{
+    if(expectedDialogHandler){
+      const handler=expectedDialogHandler;expectedDialogHandler=null;await handler(dialog);
+    }else{
+      await dialog.dismiss();
+    }
+  });
 
   const response=await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
   assert.equal(response.status(),200,'Application shell must load');
@@ -61,10 +68,10 @@ let browser;
   await page.locator('#invoiceTable').getByText(invoiceNumber).waitFor({timeout:10000});
   assert.ok((await page.locator('#invoiceTable').innerText()).includes(customerName),'Created invoice must show the actual customer');
 
-  page.once('dialog',dialog=>{
+  expectedDialogHandler=async dialog=>{
     assert.equal(dialog.type(),'prompt','Manual payment control must request an amount');
-    return dialog.accept('25');
-  });
+    await dialog.accept('25');
+  };
   await page.locator('#invoiceTable [data-pay]').first().click();
   await page.waitForFunction(number=>{
     const row=[...document.querySelectorAll('#invoiceTable tbody tr')].find(node=>node.innerText.includes(number));
@@ -85,10 +92,10 @@ let browser;
   await page.locator('[data-tab="reconcile"]').click();
   const confirm=page.locator('#matches [data-confirm]');
   await confirm.first().waitFor({timeout:10000});
-  page.once('dialog',dialog=>{
+  expectedDialogHandler=async dialog=>{
     assert.equal(dialog.type(),'confirm','Reconciliation must require human confirmation');
-    return dialog.accept();
-  });
+    await dialog.accept();
+  };
   await confirm.first().click();
   await page.waitForFunction(number=>{
     const row=[...document.querySelectorAll('#invoiceTable tbody tr')].find(node=>node.innerText.includes(number));
