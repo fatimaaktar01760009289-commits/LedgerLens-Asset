@@ -4,7 +4,7 @@ const state={invoices:[],transactions:[],customers:[],payments:[],user:null,work
 const today=()=>new Date().toISOString().slice(0,10);
 const money=(n,currency=state.workspace?.baseCurrency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(Number(n)||0);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const paid=i=>(i.payments||[]).reduce((a,p)=>a+Number(p.amount),0);
+const paid=i=>(i.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
 const balance=i=>Math.max(0,Number(i.total)-paid(i));
 const status=i=>i.status==='VOID'?'Void':balance(i)<=.005?'Paid':paid(i)>.005?'Partial':i.dueDate&&new Date(i.dueDate)<new Date(today())?'Overdue':i.status==='DRAFT'?'Draft':'Unpaid';
 async function api(path,options={}){
@@ -179,7 +179,7 @@ function invoiceRows(list){
  const detail=names.slice(0,2).join(' · ')+(names.length>2?' +'+(names.length-2)+' more':'');
  const voidAction=st==='Void'?'':'<button class="danger" data-void="'+esc(i.id)+'">Void</button>';
  const editAction=st==='Void'?'':'<button class="secondary" data-edit="'+esc(i.id)+'">Edit</button>';
- const paymentHistory=(i.payments||[]).length?'<details class="payment-history"><summary>'+i.payments.length+' payment record(s) · '+money(paid(i),i.currency)+'</summary>'+(i.payments||[]).map(p=>'<div class="payment-history-row"><span>'+esc(new Date(p.paidAt).toLocaleDateString())+' · '+money(p.amount,i.currency)+' · '+(p.transaction?'Bank: '+esc(p.transaction.externalRef||p.transaction.description):'Manual entry')+'</span>'+(state.role==='OWNER'||state.role==='ADMIN'?'<button class="danger" data-reverse-payment="'+esc(p.id)+'">Reverse</button>':'')+'</div>').join('')+'</details>':'';
+ const paymentHistory=(i.payments||[]).length?'<details class="payment-history"><summary>'+i.payments.length+' payment record(s) · active '+money(paid(i),i.currency)+'</summary>'+(i.payments||[]).map(p=>'<div class="payment-history-row"><span>'+esc(new Date(p.paidAt).toLocaleDateString())+' · '+money(p.amount,i.currency)+' · '+(p.transaction?'Bank: '+esc(p.transaction.externalRef||p.transaction.description):'Manual entry')+(p.reversedAt?' · <b>REVERSED</b> · '+esc(p.reversalReason||'No reason supplied'):'')+'</span>'+(!p.reversedAt&&(state.role==='OWNER'||state.role==='ADMIN')?'<button class="danger" data-reverse-payment="'+esc(p.id)+'">Reverse</button>':'')+'</div>').join('')+'</details>':'';
  return'<tr><td><strong>'+esc(i.number)+'</strong>'+(detail?'<small class="muted" style="display:block;max-width:180px;white-space:normal">'+esc(detail)+'</small>':'')+paymentHistory+'</td><td>'+esc(i.customer?.name||'—')+'</td><td>'+esc(due)+'</td><td>'+money(i.total,i.currency)+'</td><td>'+money(paid(i),i.currency)+'</td><td>'+money(balance(i),i.currency)+'</td><td><span class="pill '+esc(st)+'">'+esc(st)+'</span></td><td><div class="actions"><button class="secondary" data-print="'+esc(i.id)+'">Print / PDF</button><button class="secondary" data-edit="'+esc(i.id)+'">Edit</button><button class="secondary" data-pay="'+esc(i.id)+'" '+(st==='Void'?'disabled':'')+'>Add payment</button>'+voidAction+'<button class="danger" data-del="'+esc(i.id)+'">Delete</button></div></td></tr>';
  }).join('')+'</tbody></table>';
 }
@@ -234,7 +234,7 @@ $('copyInviteLink').onclick=async()=>{
 function txRows(){
  if(!state.transactions.length)return'<div class="empty">No bank transactions imported yet.</div>';
  return'<table><thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Allocated</th><th>Remaining</th><th>Match status</th></tr></thead><tbody>'+state.transactions.map(t=>{
-  const allocated=(t.payments||[]).reduce((sum,p)=>sum+Number(p.amount),0);
+  const allocated=(t.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
   const remaining=Math.max(0,Number(t.amount)-allocated);
   const details=(t.payments||[]).length?'<small class="muted" style="display:block">'+t.payments.length+' allocation(s) confirmed</small>':'';
   return'<tr><td>'+esc(new Date(t.date).toISOString().slice(0,10))+'</td><td>'+esc(t.description)+details+'</td><td>'+esc(t.externalRef||'—')+'</td><td>'+money(t.amount,t.currency)+'</td><td>'+money(allocated,t.currency)+'</td><td>'+money(remaining,t.currency)+'</td><td>'+esc(t.status||'UNMATCHED')+'</td></tr>';
@@ -337,7 +337,7 @@ $('csvFile').onchange=async e=>{
 };
 function suggest(transaction){
  if(Number(transaction.amount)<=0)return[];
- const used=(transaction.payments||[]).reduce((a,p)=>a+Number(p.amount),0);
+ const used=(transaction.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0);
  const available=Math.max(0,Number(transaction.amount)-used);if(!available)return[];
  return state.invoices.map(invoice=>{
   const due=balance(invoice);if(due<=.005||invoice.status==='VOID'||invoice.currency!==transaction.currency)return null;
@@ -349,7 +349,7 @@ function suggest(transaction){
  }).filter(Boolean).sort((a,b)=>b.score-a.score);
 }
 function renderMatches(){
- const open=state.transactions.filter(t=>Number(t.amount)>(t.payments||[]).reduce((a,p)=>a+Number(p.amount),0)+.005);
+ const open=state.transactions.filter(t=>Number(t.amount)>(t.payments||[]).filter(p=>!p.reversedAt).reduce((sum,p)=>sum+Number(p.amount),0)+.005);
  if(!open.length){$('matches').innerHTML='<div class="empty">No unmatched incoming transactions. Import a bank CSV to begin.</div>';return}
  $('matches').innerHTML=open.map(t=>{
   const choices=suggest(t);
