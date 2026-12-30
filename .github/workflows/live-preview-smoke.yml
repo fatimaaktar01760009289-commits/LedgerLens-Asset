@@ -1,0 +1,19 @@
+name: LedgerLens live preview smoke test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify deployed preview
+        env:
+          PREVIEW_URL: https://ledgerlens-fullstack-preview.onrender.com
+        run: node tests/live-smoke.cjs
