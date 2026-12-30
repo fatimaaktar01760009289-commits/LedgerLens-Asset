@@ -13,7 +13,7 @@ LedgerLens is a self-hosted invoice register and bank-CSV payment reconciliation
 - Owner registration, sign-in, sign-out, PostgreSQL-backed sessions and organization/workspace switching.
 - Organization-scoped customers, invoices, bank transactions and payments; add/edit/delete customers and add existing registered users as workspace members (owner-controlled administration, no invite email).
 - Create, edit, issue and void itemized invoices with multiple description/quantity/unit-price lines and a calculated total; print or save a customer-facing invoice as PDF from the browser. An invoice with payment history cannot be hard-deleted.
-- Partial manual payments and bank-transaction-linked partial reconciliation.
+- Partial manual payments and bank-transaction-linked partial reconciliation, with reason-required, audited reversal controls for correcting allocations.
 - CSV import for invoices and bank transactions, with duplicate transaction fingerprints and row-level rejection reporting.
 - Suggested invoice/transaction matches that require human confirmation.
 - Paid, partial, unpaid, overdue and void states; outstanding/received/invoiced summaries.
