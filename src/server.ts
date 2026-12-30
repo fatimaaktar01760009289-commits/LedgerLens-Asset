@@ -595,7 +595,7 @@ app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
     if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0 || Math.abs(n*100-Math.round(n*100))>0.0000001 || !/^[A-Z]{3}$/.test(currency)) { rejected.push({row:i+2,reason:"Invalid date, description, amount or ISO currency"}); continue; }
     const fp=fingerprint(d.toISOString().slice(0,10),description,String(n),ref,currency);
     try {
-      const row=await prisma.bankTransaction.create({data:{organizationId:org(req),fingerprint:fp,date:d,description,amount:new Prisma.Decimal(n),externalRef:ref||null,currency,rawData:r}});
+      const row=await prisma.bankTransaction.create({data:{organizationId:org(req),fingerprint:fp,date:d,description,amount:new Prisma.Decimal(n),externalRef:ref||null,currency,rawData:{source:"CSV_IMPORT",sourceRow:i+2}}});
       created.push(row.id);
     } catch(e) { if (e instanceof Prisma.PrismaClientKnownRequestError && e.code==="P2002") duplicates.push(i+2); else throw e; }
   }
