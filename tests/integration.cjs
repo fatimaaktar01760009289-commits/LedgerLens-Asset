@@ -122,13 +122,14 @@ async function register(email){
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{status:'SENT'});assert.equal(r.response.status,409,'Voided invoices cannot be reactivated');
   r=await request('/api/invoices/'+voidInvoiceId,'PATCH',{notes:'This record must remain frozen'});assert.equal(r.response.status,409,'Voided invoice content must be locked');
   r=await request('/api/invoices/'+voidInvoiceId+'/payments','POST',{amount:5,paidAt:'2026-12-08'});assert.equal(r.response.status,400,'Voided invoices cannot accept payments');
-  r=await request('/api/invoices/'+voidInvoiceId,'DELETE');assert.equal(r.response.status,204,'Void invoice with no payments can be removed');
+
   r=await request('/api/export/invoices.csv');assert.equal(r.response.status,200);
   const voidRoundTripCsv=r.data.replace('LL-VOID-001','LL-VOID-ROUNDTRIP');
   r=await request('/api/import/invoices','POST',{csv:voidRoundTripCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
   assert.ok(r.data.created>=1,'Void invoice CSV row should import as a new archived invoice');
   r=await request('/api/invoices');assert.equal(r.response.status,200);
   const voidRoundTrip=r.data.find(i=>i.number==='LL-VOID-ROUNDTRIP');assert.ok(voidRoundTrip);assert.equal(voidRoundTrip.status,'VOID','CSV round-trip must preserve void status');
+  r=await request('/api/invoices/'+voidInvoiceId,'DELETE');assert.equal(r.response.status,204,'Void invoice with no payments can be removed after round-trip test');
 
   const invoiceCsv=['number,customer,issueDate,dueDate,total,notes,currency,quantity,unitPrice,email,phone','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Consulting,USD,2,25,csv@example.test,+15551112222','LL-CSV-001,CSV Customer,2026-12-08,2027-01-08,50,Duplicate,USD,2,25,,',',Missing Number,2026-12-08,,0,Invalid,USD,,,,'].join('\n');
   r=await request('/api/import/invoices','POST',{csv:invoiceCsv});assert.equal(r.response.status,201,JSON.stringify(r.data));
