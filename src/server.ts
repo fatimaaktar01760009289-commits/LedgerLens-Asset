@@ -434,25 +434,52 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
     const dueRaw=get("duedate","due");
     const notes=get("notes");
     const description=get("description","item","service")||notes||"Imported invoice line";
-    const email=get("email");
-    const phone=get("phone");
-    const quantityRaw=get("quantity","qty");
-    const priceRaw=get("unitprice","price","rate");
+    const email=get("email"),phone=get("phone");
+    const quantityRaw=get("quantity","qty"),priceRaw=get("unitprice","price","rate");
     const quantity=quantityRaw?Number(quantityRaw):1;
     const unitPrice=priceRaw?Number(priceRaw):total;
+    const rawLineItems=get("lineitems","items","lines");
+    const paidRaw=get("paid","amountpaid","payments");
+    const paidAmount=paidRaw?Number(paidRaw.replace(/[$,]/g,"")):0;
     const currency=(get("currency")||workspace.baseCurrency||"USD").toUpperCase();
     const issueDate=issueRaw?new Date(issueRaw):new Date();
     const dueDate=dueRaw?new Date(dueRaw):null;
+    let importedItems:{description:string;quantity:number;unitPrice:number;lineTotal:number}[]=[];
+    let lineError:string|null=null;
+    if(rawLineItems){
+      try{
+        const decoded=JSON.parse(rawLineItems);
+        const parsedItems=z.array(lineItemInput).min(1).max(100).safeParse(decoded);
+        if(!parsedItems.success)lineError="Exported line_items JSON is invalid";
+        else importedItems=parsedItems.data.map(item=>({
+          description:item.description,quantity:item.quantity,unitPrice:item.unitPrice,
+          lineTotal:Math.round(item.quantity*item.unitPrice*100)/100
+        }));
+      }catch{lineError="Exported line_items JSON is malformed";}
+    }else{
+      importedItems=[{description,quantity,unitPrice,lineTotal:Math.round(quantity*unitPrice*100)/100}];
+    }
+    const calculatedTotal=importedItems.reduce((sum,item)=>sum+item.lineTotal,0);
     if(!number||number.length>80||!customerName||customerName.length>160||
        !Number.isFinite(total)||total<=0||total>999999999999||
        Math.abs(total*100-Math.round(total*100))>0.0000001||
-       !Number.isFinite(quantity)||quantity<=0||quantity>1000000||Math.abs(quantity*1000-Math.round(quantity*1000))>0.0000001||
-       !Number.isFinite(unitPrice)||unitPrice<=0||unitPrice>999999999999||Math.abs(unitPrice*100-Math.round(unitPrice*100))>0.0000001||
-       Math.abs(Math.round(quantity*unitPrice*100)/100-total)>0.005||
-       (email!==""&&!z.string().email().safeParse(email).success)||
+       !Number.isFinite(paidAmount)||paidAmount<0||
+       (paidRaw!==""&&paidAmount>0.005)||
        !Number.isFinite(issueDate.getTime())||(dueDate&&!Number.isFinite(dueDate.getTime()))||
-       !/^[A-Z]{3}$/.test(currency)||notes.length>4000||!description||description.length>250){
-      rejected.push({row:index+2,reason:"Missing or invalid invoice number, customer, date, currency, amount, quantity, price, email or description"});
+       !/^[A-Z]{3}$/.test(currency)||notes.length>4000||
+       !Number.isFinite(calculatedTotal)||calculatedTotal<=0||
+       Math.abs(calculatedTotal-total)>0.005||
+       !Number.isFinite(quantity)||quantity<=0||quantity>1000000||
+       Math.abs(quantity*1000-Math.round(quantity*1000))>0.0000001||
+       !Number.isFinite(unitPrice)||unitPrice<=0||unitPrice>999999999999||
+       Math.abs(unitPrice*100-Math.round(unitPrice*100))>0.0000001||
+       (email!==""&&!z.string().email().safeParse(email).success)||
+       lineError){
+      const reason=lineError||
+        (paidRaw!==""&&paidAmount>0.005?"CSV contains paid amounts but no payment allocation history; use the JSON workspace backup instead":
+        (Math.abs(calculatedTotal-total)>0.005?"Invoice line items do not equal the invoice total":
+        "Missing or invalid invoice number, customer, date, currency, amount, quantity, price or email"));
+      rejected.push({row:index+2,reason});
       continue;
     }
     try{
@@ -461,8 +488,11 @@ app.post("/api/import/invoices",auth,asyncRoute(async(req,res)=>{
         if(!customer)customer=await tx.customer.create({data:{organizationId:org(req),name:customerName,email:email||null,phone:phone||null}});
         return tx.invoice.create({data:{
           organizationId:org(req),customerId:customer.id,number,issueDate,dueDate,
-          currency,total:new Prisma.Decimal(total),notes:notes||null,status:"SENT",
-          lineItems:{create:[{description,quantity:new Prisma.Decimal(quantity),unitPrice:new Prisma.Decimal(unitPrice),lineTotal:new Prisma.Decimal(total)}]}
+          currency,total:new Prisma.Decimal(total),notes:notes||null,status:get("status")==="DRAFT"?"DRAFT":"SENT",
+          lineItems:{create:importedItems.map(item=>({
+            description:item.description,quantity:new Prisma.Decimal(item.quantity),
+            unitPrice:new Prisma.Decimal(item.unitPrice),lineTotal:new Prisma.Decimal(item.lineTotal)
+          }))}
         }});
       });
       created.push(invoice.id);
