@@ -42,8 +42,6 @@ jobs:
         run: npm sbom --omit=dev --sbom-format=cyclonedx > ledgerlens-production-sbom.cdx.json
       - name: Gate high/critical advisories against the shipped production SBOM
         run: node scripts/check-production-sbom-audit.cjs npm-audit.json ledgerlens-production-sbom.cdx.json
-      - name: Gate advisories against exact shipped production SBOM packages
-        run: node scripts/check-production-sbom-audit.cjs npm-audit.json ledgerlens-production-sbom.cdx.json
       - run: npx prisma generate
       - run: npm run typecheck
       - run: npm run build
