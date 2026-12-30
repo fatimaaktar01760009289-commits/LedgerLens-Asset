@@ -79,8 +79,8 @@ const invoiceInput = z.object({
   notes: z.string().max(4000).optional().nullable(), status: z.enum(["DRAFT","SENT","VOID"]).default("DRAFT")
 });
 const csvCell = (v: unknown) => String(v ?? "").replace(/[\r\n]+/g, " ").trim();
-const fingerprint = (date: string, description: string, amountValue: string, ref: string) =>
-  crypto.createHash("sha256").update([date, description.toLowerCase(), amountValue, ref].join("|")).digest("hex");
+const fingerprint = (date: string, description: string, amountValue: string, ref: string, currency: string = "USD") =>
+  crypto.createHash("sha256").update([date, description.toLowerCase().trim(), amountValue, ref, currency].join("|")).digest("hex");
 const recalcInvoice = async (tx: Prisma.TransactionClient, organizationId: string, invoiceId: string) => {
   const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, organizationId }, include: { payments: true } });
   if (!invoice) throw new Error("Invoice not found");
@@ -220,7 +220,7 @@ app.post("/api/invoices/:id/payments", auth, asyncRoute(async (req, res) => {
 app.get("/api/transactions", auth, asyncRoute(async (req, res) => res.json(await prisma.bankTransaction.findMany({ where: { organizationId: org(req) }, include: { payments: true }, orderBy: { date: "desc" } }))));
 app.post("/api/transactions", auth, asyncRoute(async (req, res) => {
   const x = z.object({ date: z.coerce.date(), description: z.string().trim().min(1).max(500), amount: z.coerce.number().finite().refine(v=>v!==0&&Math.abs(v*100-Math.round(v*100))<0.0000001), currency: z.string().regex(/^[A-Z]{3}$/).default("USD"), externalRef: z.string().max(160).optional() }).parse(req.body);
-  const fp = fingerprint(x.date.toISOString().slice(0,10), x.description, String(x.amount), x.externalRef ?? "");
+  const fp = fingerprint(x.date.toISOString().slice(0,10), x.description, String(x.amount), x.externalRef ?? "", x.currency);
   const existing = await prisma.bankTransaction.findUnique({ where: { organizationId_fingerprint: { organizationId: org(req), fingerprint: fp } } });
   if (existing) { res.status(409).json({ error: "Duplicate transaction", duplicateId: existing.id }); return; }
   const row = await prisma.bankTransaction.create({ data: { ...x, organizationId: org(req), fingerprint: fp, amount: new Prisma.Decimal(x.amount) } });
@@ -234,12 +234,12 @@ app.post("/api/import/transactions", auth, asyncRoute(async (req, res) => {
   for (let i=0;i<records.length;i++) {
     const r=records[i]!;
     const get=(...keys:string[])=>{const key=Object.keys(r).find(k=>keys.includes(k.toLowerCase().replace(/[ _-]/g,"")));return key ? csvCell(r[key]) : "";};
-    const date=get("date","transactiondate"), description=get("description","details","memo"), rawAmount=get("amount","value").replace(/[$,]/g,""), ref=get("reference","ref","transactionid");
+    const date=get("date","transactiondate"), description=get("description","details","memo"), rawAmount=get("amount","value").replace(/[$,]/g,""), ref=get("reference","ref","transactionid"), currency=(get("currency")||"USD").toUpperCase();
     const n=Number(rawAmount), d=new Date(date);
-    if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0 || Math.abs(n*100-Math.round(n*100))>0.0000001) { rejected.push({row:i+2,reason:"Invalid date, description or non-zero amount"}); continue; }
-    const fp=fingerprint(d.toISOString().slice(0,10),description,String(n),ref);
+    if (!date || !Number.isFinite(d.getTime()) || !description || !Number.isFinite(n) || n===0 || Math.abs(n*100-Math.round(n*100))>0.0000001 || !/^[A-Z]{3}$/.test(currency)) { rejected.push({row:i+2,reason:"Invalid date, description, amount or ISO currency"}); continue; }
+    const fp=fingerprint(d.toISOString().slice(0,10),description,String(n),ref,currency);
     try {
-      const row=await prisma.bankTransaction.create({data:{organizationId:org(req),fingerprint:fp,date:d,description,amount:new Prisma.Decimal(n),externalRef:ref||null,currency:get("currency")||"USD",rawData:r}});
+      const row=await prisma.bankTransaction.create({data:{organizationId:org(req),fingerprint:fp,date:d,description,amount:new Prisma.Decimal(n),externalRef:ref||null,currency,rawData:r}});
       created.push(row.id);
     } catch(e) { if (e instanceof Prisma.PrismaClientKnownRequestError && e.code==="P2002") duplicates.push(i+2); else throw e; }
   }
