@@ -6,7 +6,7 @@ const failures=[];
 let browser;
 
 (async()=>{
-  browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+  browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const context=await browser.newContext({
     viewport:{width:1440,height:960},
     acceptDownloads:true,
