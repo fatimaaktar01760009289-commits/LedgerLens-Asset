@@ -1,45 +1,67 @@
 # LedgerLens — Seller Readiness
 
-Status: PRE-RELEASE SOFTWARE ASSET — NOT YET APPROVED FOR PRODUCTION USE  
-Review date: 2026-12-30
+**Status: PRE-RELEASE SOFTWARE ASSET — NOT CLEARED FOR REAL CUSTOMER PRODUCTION.**  
+Review date: 30 December 2026
+
+This status is deliberately conservative. Automated checks cover a meaningful portion of the application, but they do not replace buyer-controlled deployment, independent security/accounting review or legal proof of IP ownership.
 
 ## Current implementation
 
-The repository now contains a PostgreSQL/Prisma data model and initial versioned migration; Express API; PostgreSQL-backed sessions; owner registration/login/logout; workspace switching; organization-scoped customer/invoice/transaction/payment APIs; partial payments; currency and balance guards; duplicate transaction fingerprints; CSV import; human-confirmed reconciliation; reports; CSV export; workspace JSON backup/restore; role-gated audit and backup operations; Docker Compose; optional Caddy HTTPS; encrypted PostgreSQL backup/restore scripts; and PostgreSQL HTTP integration tests.
+The repository contains:
+- PostgreSQL 17 schema and ordered, checksummed SQL migrations with an advisory-lock migration runner.
+- Express API, PostgreSQL-backed sessions, bcrypt password hashing, workspace isolation and OWNER/ADMIN/MEMBER authorization.
+- Owner registration, sign-in/out, workspace switching, verified password change and revocation of prior sessions.
+- New/existing-account invitation flow with seven-day, single-use, hash-stored, revocable invitation links. Link delivery is manual; no email service is configured.
+- Customer create/edit/delete, multi-line invoice create/edit/void, browser print/Save as PDF and financial balance validation.
+- Manual partial payments, bank-linked partial reconciliation and reason-required non-destructive payment reversal. Reversal metadata remains in the payment history, while reversed amounts leave applied balances.
+- Bank transaction create/edit/ignore/restore/delete safeguards, CSV imports, duplicate fingerprints and data-minimized import provenance.
+- Currency-separated financial summaries, receivables ageing, itemized invoice CSV round-trip, transaction CSV export and workspace JSON backup/restore.
+- GPG-encrypted full-Postgres backup/restore scripts and buyer-owned Docker/Caddy deployment.
+- Custom real WebGL 3D geometry/particle scene plus CSS 3D depth/orbits, pointer response and reduced-motion support. No fabricated operational/customer/revenue figures are included.
 
-The browser interface calls the authenticated same-origin API through an external CSP-controlled JavaScript asset instead of using localStorage. The 3D scene uses a custom WebGL torus/particle renderer plus CSS 3D depth and motion; reduced-motion preferences are respected. Customer maintenance and owner-managed workspace memberships are included. No fictional customer, transaction, revenue, or growth data is included.
+## Automated verification
 
-## Deployment state — important
+Production CI workflow includes a PostgreSQL 17 service and tests:
+- Production dependency advisories and a CycloneDX production SBOM artifact.
+- Prisma generation, strict TypeScript check and build.
+- Clean database migration, migration idempotency and populated upgrade from the original schema, including legacy raw bank-row redaction.
+- Pruned production Docker image boot and health/UI/API-origin checks.
+- API integration tests for tenant isolation, role gates, authentication/session behavior, invitations, password change, invoice/payment/reversal, concurrent allocations, transaction lifecycle, CSV round-trip, multi-currency reports and backup/restore.
+- Chromium browser acceptance tests for WebGL output and the user-facing registration → invoice → partial payment → manual bank transaction → confirmed reconciliation workflow.
+- A separate live Render preview browser check for WebGL pixels and browser errors.
+
+Verified full production pipeline before the browser-level E2E additions: commit `d09778211551797ee9141f065232f7ab5b63b215` completed successfully on 30 December 2026. New browser E2E checks and subsequent docs/preview changes are being re-run on the current branch head; do not substitute the earlier green run for the latest run.
+
+## Deployment state
 
 - Full-stack preview: https://ledgerlens-fullstack-preview.onrender.com
-- Docker web service: srv-dcqdcirl550s73befb2g, Free plan, Singapore.
-- Private Postgres 17 preview DB: dpg-dcqdasg8v5cc738rtatg-a, Free plan, Singapore; expires 29 January 2027.
-- Earlier static site https://ledgerlens-asset.onrender.com remains separate. The full-stack web service and database were created via an approved Render Blueprint.
-- A free Render Postgres preview database exists in Singapore and expires on 29 January 2027. It is not production storage. No paid service or resource has been created.
-- Render logs confirmed migration application and API startup; earlier live smoke tests passed health, WebGL application shell, authentication gates and cross-origin guard. New customer/member/CSP/migration-runner changes still require final live deployment and retesting.
+- Render Docker web service: `srv-dcqdcirl550s73befb2g`, Free plan, Singapore.
+- Private PostgreSQL 17 preview database: `dpg-dcqdasg8v5cc738rtatg-a`, Free plan, Singapore; expires **29 January 2027**.
+- Earlier static site remains separate at https://ledgerlens-asset.onrender.com.
+- The preview uses a connected Render PostgreSQL database and auto-deploys commits from `main`. It is a disposable review instance only. Do not enter real customer financial data. No paid hosting resource is configured.
+- A previous live Chromium run verified actual WebGL output (8,626 non-transparent pixels at 691×470) and authentication gate/navigation. A new live-preview run is verifying the latest source after deploy.
 
-## Required before production sale/launch
+## Remaining production and sale gates
 
-- [ ] Verify GitHub Actions on the latest commit, including TypeScript, build, migration idempotency, PostgreSQL integration, Docker pruned-runtime image and deployed live smoke test.
-- [ ] Verify new payment-reversal and invitation migrations apply on a clean database and on the existing preview DB.
-- [ ] Run the Docker Compose app against PostgreSQL 17 in a clean environment.
-- [ ] Perform browser/device testing of registration, session lifecycle, invoices, CSV import, partial payments, reconciliation, exports, backup and restore.
-- [ ] Perform concurrency tests for two simultaneous payments/reconciliation attempts.
-- [ ] Complete an independent security review and fix findings; assess CSRF/session fixation, auth throttling, password policy, privilege boundaries, tenant isolation, backup security, dependency vulnerabilities, logging and incident response.
-- [ ] Add account verification/recovery and MFA if the intended buyer/market requires them.
-- [ ] Complete accessibility, performance and large-import testing.
-- [ ] Execute an encrypted PostgreSQL backup and restore drill on a separate database.
-- [ ] Confirm data retention, privacy, deletion and operator procedures.
-- [ ] Review every code, font, visual, media and dependency license and establish seller title/provenance.
-- [ ] Clear the LedgerLens name and relevant trademarks in target markets.
-- [ ] Obtain qualified legal advice and execute a signed outright IP assignment with a precise asset schedule.
+- [ ] Latest current-head production CI and browser E2E run must be green; attach exact run IDs and SHA.
+- [ ] Latest main-branch commit must be live in Render preview; complete live API/WebGL/browser check after deployment.
+- [ ] Clean buyer-controlled Docker Compose deployment with persistent PostgreSQL, real HTTPS, private DB network and proper secrets.
+- [ ] Full UI/browser/device and mobile testing for imports, all CRUD paths, void/edit rules, partial payments, payment reversal, reports, exports and backup/restore.
+- [ ] Concurrency testing for two simultaneous payment/reconciliation requests against the buyer's deployment.
+- [ ] Full encrypted PostgreSQL backup and restore drill on a separate buyer-owned database.
+- [ ] Independent penetration test and remediation; review auth, Origin protection, session behavior, rate limits, tenant boundaries, backup security, logs, dependency/container images and incident response.
+- [ ] Accessibility review, load/performance testing and large CSV/import testing.
+- [ ] Define data retention/deletion, privacy notices and data-processing terms in the buyer's jurisdictions.
+- [ ] Complete source-code, contributor/contractor, font, image, icon, media and dependency licence/provenance review.
+- [ ] Clear product name and trademarks in intended sale markets.
+- [ ] Qualified legal review and signed outright IP assignment with a precise asset schedule and all rights/limitations recorded.
 
-## Known functional/product exclusions
+## Explicit limitations
 
-No MFA, self-service password reset, email verification or email invitation delivery (members must already have accounts), owner transfer, server-side PDF renderer, scheduled recurring invoices, tax logic, direct bank connections, payment processing, automatic statement fetching, general-ledger accounting, or independent security certification is claimed. Matching suggestions are not authoritative and always require human confirmation.
+No MFA, self-service password recovery, email verification, automated invitation email delivery, workspace ownership transfer, server-side PDF renderer, recurring invoice scheduler, tax engine, direct bank feed, automatic statement retrieval, funds transfer, payment processing, full general ledger or independent security certification is claimed. The audit table is stored in the same database and is not tamper-proof against a database administrator. Matching suggestions require human confirmation.
 
-## Sale boundaries and commercial model
+## Sale structure
 
-The intended transaction is a one-time outright sale and assignment of only the rights the seller owns and may lawfully transfer. It is not a subscription, recurring revenue, or per-copy license. Third-party dependencies and assets retain their own license conditions. Personal hosting/GitHub/vendor accounts are excluded; the buyer deploys under buyer-controlled accounts. This repository and these notes do not themselves prove title or transfer intellectual property.
+Intended transaction: a **one-time outright transfer/assignment of only seller-owned transferable software IP/assets**, not a subscription, recurring SaaS revenue or per-copy license. The repository does not prove title. The buyer's deliverables, exclusions, third-party license obligations, contractor assignments, seller-reserved IP, transition support and acceptance criteria must be set out in the signed agreement after legal review.
 
-No customers, revenue, profit, traction, certification, compliance status, or security audit results are claimed.
+No customers, revenue, profit, market traction, valuation, certification, regulatory approval or independent security review is claimed.
