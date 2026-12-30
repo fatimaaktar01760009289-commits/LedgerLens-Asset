@@ -196,6 +196,15 @@ async function register(email){
   r=await request('/api/auth/login','POST',{email:thirdEmail,password:'new-invite-password-12345'},'');assert.equal(r.response.status,200);assert.equal(r.data.organizationId,firstWorkspaceId,'Invitee login should select their invited workspace');
   const thirdCookie=r.response.headers.get('set-cookie').split(';')[0];
   r=await request('/api/me','GET',undefined,thirdCookie);assert.equal(r.response.status,200);assert.equal(r.data.workspace.id,firstWorkspaceId);assert.equal(r.data.user.email,thirdEmail);
+  const incognitoEmail='incognito-member-'+Date.now()+'@example.test';
+  r=await request('/api/org/invites','POST',{email:incognitoEmail,role:'MEMBER'});assert.equal(r.response.status,201);
+  const incognitoInviteToken=new URL(r.data.inviteUrl).searchParams.get('invite');
+  r=await request('/api/org/invites','POST',{email:incognitoEmail,role:'MEMBER'});assert.equal(r.response.status,409,'Only one active invitation per workspace email is permitted');
+  r=await request('/api/invites/accept','POST',{token:incognitoInviteToken,name:'Incognito Invite User',password:'incognito-invite-password-123'},'');
+  assert.equal(r.response.status,201,JSON.stringify(r.data));assert.equal(r.data.authenticated,true,'An anonymous invitee should receive a new authenticated session');
+  const incognitoCookie=r.response.headers.get('set-cookie').split(';')[0];
+  r=await request('/api/me','GET',undefined,incognitoCookie);assert.equal(r.response.status,200);assert.equal(r.data.user.email,incognitoEmail);assert.equal(r.data.workspace.id,firstWorkspaceId);
+
   const expiringEmail='expired-invite-'+Date.now()+'@example.test';
   r=await request('/api/org/invites','POST',{email:expiringEmail,role:'MEMBER'});assert.equal(r.response.status,201);
   const expiringToken=new URL(r.data.inviteUrl).searchParams.get('invite');
